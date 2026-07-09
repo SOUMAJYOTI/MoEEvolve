@@ -1,0 +1,25 @@
+# Harness scaffolding — per-machine mstar-aios install, materialized as
+# symlinks to /Users/<user>/moe_docker/mstar-aios/. Not committed: these are
+# reinstalled per machine and would be dead links in any clone.
+.agents/
+.claude/
+.githooks/
+scripts/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.ipynb_checkpoints/
+
+# Local data / runs / metrics (token .bin streams, JSONL metrics, wandb)
+*.bin
+wandb/
+metrics/
+*.log
+
+# HPO launcher build artifacts (generated per-run; not source)
+tests/hpo_smoke_yamls/
+
+# uv build artifact (from uvx test runs)
+uv.lock
