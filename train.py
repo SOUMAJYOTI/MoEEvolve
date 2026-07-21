@@ -123,10 +123,11 @@ USE_ACTIVATION_CHECKPOINTING = True
 
 # --- MoE (granular ROUTED + COARSE shared, DeepSeek-style) ---------------
 # 48 coarse experts split into granularity 4 => 192 routed granular experts,
-# select top 4 per token. One always-on COARSE shared expert per MoE layer:
-# the routed experts are narrow (granular, hidden=MOE_EXPERT_HIDDEN) while the
-# shared expert is wide (SHARED_EXPERT_HIDDEN) to carry common computation so
-# routed experts can specialize. MoE in every layer EXCEPT layer 0 (dense).
+# select top 4 per token. One always-on shared expert per MoE layer to carry
+# common computation so the routed experts can specialize. As of 2026-07-21 the
+# shared expert is the SAME width as a routed expert (SHARED_EXPERT_HIDDEN ==
+# MOE_EXPERT_HIDDEN); it is no longer deliberately wider. MoE in every layer
+# EXCEPT layer 0 (dense).
 # The MoE geometry / load knobs are env-overridable (defaults = the settled 1B
 # point) so an autoresearch genome (moegpt.evolve -> MOEEVOLVE_* env) or an HPO
 # cell can sweep them without editing this file. Unset -> the constant default.
@@ -134,7 +135,9 @@ N_EXPERTS = 192                  # ROUTED granular experts (48 coarse x 4 granul
 TOPK = int(os.environ.get("MOEEVOLVE_TOPK", "4"))                      # routes top-k of N_EXPERTS per token
 N_SHARED_EXPERTS = int(os.environ.get("MOEEVOLVE_N_SHARED", "1"))      # always-on shared experts per MoE layer
 MOE_EXPERT_HIDDEN = int(os.environ.get("MOEEVOLVE_EXPERT_HIDDEN", "256"))  # SwiGLU hidden per GRANULAR routed expert
-SHARED_EXPERT_HIDDEN = 512       # SwiGLU hidden dim for the COARSE shared expert (2x routed)
+SHARED_EXPERT_HIDDEN = int(os.environ.get("MOEEVOLVE_SHARED_HIDDEN", "256"))  # SwiGLU hidden for the shared
+                                 # expert; default == MOE_EXPERT_HIDDEN (same width as routed). Env-overridable
+                                 # so per-family autoresearch can climb it as an HP.
 MOE_DENSE_LAYERS = 1             # first k layers stay dense (no routing)
 MOE_CAPACITY_FACTOR = float(os.environ.get("MOEEVOLVE_CAP_FACTOR", "4.0"))  # GShard capacity factor: each expert
                                  # handles ceil(cf*topk*N/E) tokens/step (fixed shape; Muon-safe)
@@ -152,6 +155,13 @@ SINKHORN_EPS = float(os.environ.get("MOEEVOLVE_SINKHORN_EPS", "0.5"))
 # --- Init ----------------------------------------------------------------
 INIT_STD = 0.02                  # std for nn.Linear weights (GPT-2 default)
 INIT_EMBED_STD = 0.02            # std for nn.Embedding weights
+# Zero-router-init (18B TS-run trick): set MOEEVOLVE_ROUTER_INIT_STD=0 to init
+# the MoE gate at std 0, so every expert sees an identical logit at step 0
+# (maximally uniform routing before specialization; the aux-loss / aux-free bias
+# breaks the symmetry from step 1). Unset -> None -> gate uses INIT_STD (default,
+# unchanged behavior). Useful for muP and beyond.
+_router_init_std_env = os.environ.get("MOEEVOLVE_ROUTER_INIT_STD")
+ROUTER_INIT_STD = float(_router_init_std_env) if _router_init_std_env is not None else None
 TIE_EMBEDDINGS = True            # share lm_head.weight with token_emb.weight (frees vocab*d from total & active)
 # Note: residual projections (attention out_proj, SwiGLU w3) are
 # auto-scaled by 1/sqrt(2*N_LAYERS) on top of INIT_STD inside the model.
@@ -172,6 +182,12 @@ LR_SCHEDULE = "cosine"           # "cosine" only for now; placeholder for agent
 # The HPO --lr drives the MUON MATRIX LR (the params Muon owns); the AdamW group
 # gets a fixed MUON_ADAM_LR. Works under DDP (full unsharded params per rank).
 OPTIMIZER = os.environ.get("PERFGPT_OPTIMIZER", "adamw")   # "adamw" | "muon"
+# UPDATE-NORM capture: log the actually-applied ‖Δθ‖ (and ‖Δθ‖/‖θ‖) at each eval.
+# The single most diagnostic stability signal, and the one grad-norm can't stand in
+# for under Muon (Newton-Schulz decouples step magnitude from gradient magnitude).
+# Only measured on eval-boundary steps (clone+diff around the fused step, no compile
+# change), so cost is negligible. Requires the MuonAdamW optimizer. Default on.
+TRACK_UPDATE_NORM = os.environ.get("MOEEVOLVE_UPDATE_NORM", "1") == "1"
 MUON_ADAM_LR = 3e-4          # fixed AdamW LR for embeddings/head/norms when OPTIMIZER=muon
 MUON_MOMENTUM = 0.95
 MUON_NS_STEPS = 5
@@ -576,6 +592,7 @@ def main() -> None:
         sinkhorn_eps=SINKHORN_EPS,
         init_std=INIT_STD,
         init_embed_std=INIT_EMBED_STD,
+        router_init_std=ROUTER_INIT_STD,
         tie_embeddings=TIE_EMBEDDINGS,
     )
     # Grad-accum divisibility guard: per-rank batch must split evenly into
@@ -864,6 +881,18 @@ def main() -> None:
                 else:
                     total_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), float("inf"))
 
+                # Arm update-norm capture ONLY on the step that lands on an eval
+                # boundary (global_step is incremented just below, so the completing
+                # step is global_step+1). Measures ‖Δθ‖ via a clone+diff inside the
+                # optimizer; no-op unless the optimizer supports it (MuonAdamW). Never
+                # under --profile: the clone + host syncs would pollute the trace (and
+                # profile mode skips eval anyway, so the captured value is never logged).
+                _capture_update = (TRACK_UPDATE_NORM and not args.profile
+                                   and hasattr(optimizer, "enable_update_capture")
+                                   and (global_step + 1) % eval_interval == 0)
+                if _capture_update:
+                    optimizer.enable_update_capture()
+
                 if _use_scaler:
                     scaler.step(optimizer)
                     scaler.update()
@@ -977,16 +1006,26 @@ def main() -> None:
                     _moe_blocks = [m for m in base_model.modules() if isinstance(m, MoEBlock)]
                     _starved_per_layer = [int(m.starved_count) for m in _moe_blocks]
                     _starved_total = int(sum(_starved_per_layer))
-                    _log_metrics({"event": "eval", "step": int(global_step),
-                                  "tokens": int(tokens_consumed),
-                                  "train_loss": float(train_loss), "val_loss": float(val_loss),
-                                  "ema_loss": float(ema_loss),
-                                  "grad_norm": float(total_norm.item() if torch.is_tensor(total_norm) else total_norm),
-                                  "mfu_pct": float(mfu), "lr_now": float(scheduler.get_last_lr()[0]),
-                                  "max_steps": int(max_steps) if max_steps is not None else None,
-                                  "starved_experts_total": _starved_total,
-                                  "starved_experts_per_layer": _starved_per_layer,
-                                  "n_moe_layers": len(_moe_blocks)})
+                    _eval_rec = {"event": "eval", "step": int(global_step),
+                                 "tokens": int(tokens_consumed),
+                                 "train_loss": float(train_loss), "val_loss": float(val_loss),
+                                 "ema_loss": float(ema_loss),
+                                 "grad_norm": float(total_norm.item() if torch.is_tensor(total_norm) else total_norm),
+                                 "mfu_pct": float(mfu), "lr_now": float(scheduler.get_last_lr()[0]),
+                                 "max_steps": int(max_steps) if max_steps is not None else None,
+                                 "starved_experts_total": _starved_total,
+                                 "starved_experts_per_layer": _starved_per_layer,
+                                 "n_moe_layers": len(_moe_blocks)}
+                    # Update norm ‖Δθ‖ from the just-completed (armed) optimizer step.
+                    # update_ratio = ‖Δθ‖_RMS/‖θ‖_RMS is the width/LR-invariant form to
+                    # track (muP holds it ~constant); grad-norm cannot proxy it under Muon.
+                    _u_rms = getattr(optimizer, "last_update_rms", None)
+                    _u_ratio = getattr(optimizer, "last_update_ratio", None)
+                    if _u_rms is not None:
+                        _eval_rec["update_rms"] = float(_u_rms)
+                    if _u_ratio is not None:
+                        _eval_rec["update_ratio"] = float(_u_ratio)
+                    _log_metrics(_eval_rec)
                     plot_losses(eval_steps, train_losses, val_losses, grad_norms)
                     perf_tracker.plot()
                 

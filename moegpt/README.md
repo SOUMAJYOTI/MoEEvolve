@@ -31,9 +31,11 @@ instead of monolithic files.
   and lets `torch.compile(fullgraph=True)` compile once. Any routing change must
   preserve static shapes + the every-expert-gradient property.
 
-## Settled geometry (1.34B / 117M active)
+## Settled geometry (1.33B / 110.5M active)
 
 d768 · L12 (layer 0 dense + 11 MoE) · 192 routed granular experts (hidden 256,
-top-4) · 1 coarse shared expert (hidden 512) · gated+RoPE attention · RMSNorm ·
-tied embeddings → **1,336,756,032 total / 117,000,000 active / 91.2% sparse**.
+top-4) · 1 shared expert (hidden 256, = routed width) · gated+RoPE attention ·
+RMSNorm · tied embeddings → **1,330,267,968 total / 110,511,936 active / 91.7% sparse**.
+(As of 2026-07-21 the shared expert matches the routed width; it was previously a
+wider hidden-512 coarse expert → 1.337B / 117M / 91.2%.)
 Verify with `python -m moegpt.moe.param_count` or `param_count.from_config(cfg)`.

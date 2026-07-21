@@ -90,6 +90,119 @@ _add(BestHP(
 ))
 
 
+# --- proxy_d512_tpp20 champions (routing-HPO program, 2026-07-08) ----------- #
+# Per-routing LR grid on the d512/L8/32e/topk4/Muon proxy at TPP20, bs768 (grad-accum
+# 4). 5 algos x 6 LRs = 30 cells, all completed clean (>=0.987 of budget), ALL zero
+# starvation. Optimal LR = min-val cell per algo (interior minimum; lr5 turns back up
+# so not a boundary edge). LR is WEAKLY identified: val varies only ~0.05 across the
+# whole 8e-3..5.5e-2 range; lr3-lr4 (2.6e-2..3.8e-2) is the flat basin for all five.
+# The shared substrate env (below) matches the grid BASE; only lr differs per algo.
+_PROXY_TPP20_BASE = {
+    "PERFGPT_OPTIMIZER": "muon", "MOEEVOLVE_AMP_DTYPE": "bf16",
+    "MOEEVOLVE_D_MODEL": "512", "MOEEVOLVE_N_LAYERS": "8", "MOEEVOLVE_N_HEADS": "8",
+    "MOEEVOLVE_N_EXPERTS": "32", "MOEEVOLVE_TOPK": "4", "MOEEVOLVE_N_SHARED": "1",
+    "MOEEVOLVE_EXPERT_HIDDEN": "256", "MOEEVOLVE_SHARED_HIDDEN": "512",
+    "MOEEVOLVE_CAP_FACTOR": "2.0", "PERFGPT_GRAD_ACCUM": "4",
+}
+_PROV_TPP20 = ("logbook/week-2026-07-06 (routing-HPO grid, evolve/hpo_routing_tpp20.py; "
+               "jobs soumajs-rthpo-*); Muon+bf16 proxy, TPP20/bs768, all cells 0 starved")
+_add(BestHP(
+    routing="baseline", scale="proxy_d512_tpp20",
+    lr=3.8e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "baseline", "MOEEVOLVE_AUX_COEFF": "0.01"},
+    val_loss=3.2459, provenance=_PROV_TPP20,
+))
+# CONFIRMED (2026-07-09) via the corrected -bf re-run (tag soumajs-rthpo-auxfree-bf-*,
+# PERFGPT_BIAS_RATE=1e-3 actually live). The bias-on grid is near-identical to the earlier
+# bias-off grid at EVERY LR (Δval < 0.003; both 0 starved) — at the d512/32-expert proxy the
+# §6.6 bias adaptation is a NO-OP because balance is already trivial. Champion LR unchanged at
+# 2.6e-2 (interior min; lr5 turns back up). See logbook 2026-07-09 + evolve/plots/auxfree_bf_lr_grid.png.
+_add(BestHP(
+    routing="sigmoid_auxfree", scale="proxy_d512_tpp20",
+    lr=2.6e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "sigmoid_auxfree",
+           "PERFGPT_BIAS_RATE": "1e-3", "MOEEVOLVE_BIAS_UPDATE_RATE": "1e-3",
+           "MOEEVOLVE_INPUT_NORM": "1", "MOEEVOLVE_Z_LOSS_COEFF": "0.0"},
+    val_loss=3.2471,
+    provenance=_PROV_TPP20 + "; bias-on -bf re-run 2026-07-09 confirms lr2.6e-2 (bias adaptation "
+               "a no-op at proxy width; bias-on≈bias-off at every LR, all 0 starved)",
+))
+_add(BestHP(
+    routing="quantile_balance", scale="proxy_d512_tpp20",
+    lr=3.8e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "custom",
+           "MOEEVOLVE_MUTATION_FILE": "paper_quantile_kexue11619.py",
+           "MOEEVOLVE_TOPK_SCALING": "1.4"},
+    val_loss=3.2421, provenance=_PROV_TPP20,   # best-balanced (lmr 1.02); lowest val among the ~3.25 cluster
+))
+_add(BestHP(
+    routing="dynamic_top_p", scale="proxy_d512_tpp20",
+    lr=2.6e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "custom",
+           "MOEEVOLVE_MUTATION_FILE": "paper_2512_13996.py"},
+    val_loss=3.2592, provenance=_PROV_TPP20,
+))
+# CAVEAT: sinkbal's val (2.964) is ~0.28 BELOW the other four (~3.25) while its
+# load_max_ratio is far WORSE (1.76->2.61 vs ~1.0-1.15). Same steps/TPP/config, so
+# nominally equal-FLOP-comparable, but a big win with worse balance matches the known
+# sinkhorn eval-comparability artifact (see memory sinkhorn-eval-bypass-artifact).
+# The LR (3.8e-2) is trustworthy; the cross-algorithm ranking is NOT — do not read
+# "sinkhorn wins" from this val until the eval path is confirmed apples-to-apples.
+_add(BestHP(
+    routing="sinkhorn_bal", scale="proxy_d512_tpp20",
+    lr=3.8e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "sinkhorn_bal",
+           "MOEEVOLVE_SINKHORN_ITERS": "8", "MOEEVOLVE_SINKHORN_EPS": "0.1",
+           "MOEEVOLVE_SINKHORN_EVAL": "1", "MOEEVOLVE_AUX_COEFF": "0.01"},
+    val_loss=2.9639,
+    provenance=_PROV_TPP20 + "; VAL SUSPECT vs other algos (worse lmr 2.23) — see code caveat",
+))
+
+
+# --- proxy_d512_tpp20_ar champions (Phase-3 per-algo autoresearch, 2026-07-13) ------------- #
+# Full-HP autoresearch on the same proxy with LR PINNED at each algo's Phase-2b optimum; searched
+# wd/warmup/schedule/embed-LR/moe-mult/clip/norm-placement/muP + per-algo routing knobs (~22 cells
+# /algo, driver evolve/ar_phase3.py, jobs soumajs-rtar-*). 90/113 cells complete, all 0 starved.
+# The winning DELTA off each algo's Phase-2b base is recorded in `extra` (merge onto the base cell).
+# NOTE sinkbal is a KNOWN GAP (only 4 of 23 cells ran — its base stays champion pending re-run).
+_PROV_AR = ("logbook/week-2026-07-06 (Phase-3 AR, evolve/ar_phase3.py; jobs soumajs-rtar-*); "
+            "LR pinned per Phase-2b, full-HP search, proxy d512/TPP20, all 0 starved")
+# baseline: aux_coeff 0.01 -> 0.003 is the single biggest lever (monotone: 3e-3->3.047, 1e-2->3.245,
+# 3e-2->3.812). Aux load-loss acts as a strong val regularizer for Switch routing at this proxy.
+_add(BestHP(
+    routing="baseline", scale="proxy_d512_tpp20_ar",
+    lr=3.8e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "baseline", "MOEEVOLVE_AUX_COEFF": "0.003"},
+    val_loss=3.0472, provenance=_PROV_AR + "; champ variant aux3e3 (aux_coeff 0.003), Δ-0.198 vs base",
+))
+# auxfree / qbal / dtopp: higher embedding (AdamW) LR = 8e-3 wins each (~-0.03 vs base 2e-3).
+_add(BestHP(
+    routing="sigmoid_auxfree", scale="proxy_d512_tpp20_ar",
+    lr=2.6e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "sigmoid_auxfree",
+           "PERFGPT_BIAS_RATE": "1e-3", "MOEEVOLVE_INPUT_NORM": "1", "MOEEVOLVE_Z_LOSS_COEFF": "0.0",
+           "NANO_EMBED_LR": "8e-3"},
+    val_loss=3.2177, provenance=_PROV_AR + "; champ variant emblr8e3, Δ-0.030 vs base",
+))
+_add(BestHP(
+    routing="quantile_balance", scale="proxy_d512_tpp20_ar",
+    lr=3.8e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "custom",
+           "MOEEVOLVE_MUTATION_FILE": "paper_quantile_kexue11619.py",
+           "MOEEVOLVE_TOPK_SCALING": "1.4", "NANO_EMBED_LR": "8e-3"},
+    val_loss=3.2194, provenance=_PROV_AR + "; champ variant emblr8e3, Δ-0.025 vs base",
+))
+_add(BestHP(
+    routing="dynamic_top_p", scale="proxy_d512_tpp20_ar",
+    lr=2.6e-2, batch_size=768, weight_decay=0.1, tpp=20.0,
+    extra={**_PROXY_TPP20_BASE, "PERFGPT_ROUTING": "custom",
+           "MOEEVOLVE_MUTATION_FILE": "paper_2512_13996.py", "NANO_EMBED_LR": "8e-3"},
+    val_loss=3.2313, provenance=_PROV_AR + "; champ variant emblr8e3, Δ-0.029 vs base",
+))
+# sinkbal: KNOWN GAP — only base+mup+wd0p0/05 ran (4/23), fan-out dropped its LOW tier. base stays
+# champion (val 2.9645) until the sweep is re-run; do not treat its AR as complete.
+
+
 def best_hp(routing: str, scale: str) -> Optional[BestHP]:
     """Champion HP for (routing, scale), or None if that cell hasn't been searched."""
     return _BEST.get((routing, scale))

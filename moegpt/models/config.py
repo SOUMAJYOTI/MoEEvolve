@@ -85,6 +85,14 @@ class GPTConfig:
     # so token-emb scale can be decoupled from in-layer matmul scale.
     init_std: float = 0.02
     init_embed_std: float = 0.02
+    # Router-gate init override (18B TS-run "zero router init" trick, per
+    # Valentyn/Moritz). None -> the gate is init'd like any other nn.Linear
+    # (N(0, init_std)); set to 0.0 to zero-init the gate so every expert sees an
+    # identical (zero) logit at step 0 -> maximally uniform routing before any
+    # expert specializes. Gate bias is already zero-init'd, so std=0 makes step-0
+    # logits exactly uniform; gradients break the symmetry from step 1. Useful
+    # for muP and beyond (uniform expert treatment). DEFAULT OFF (None).
+    router_init_std: Optional[float] = None
     # Weight-tying: share lm_head.weight with token_emb.weight (GPT-2 style).
     # Frees the head's vocab*d params from the active budget AND from total.
     tie_embeddings: bool = False

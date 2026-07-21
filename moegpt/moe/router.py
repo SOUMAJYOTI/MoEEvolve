@@ -19,6 +19,10 @@ class Router(nn.Module):
     def __init__(self, d_model, n_experts, topk, config=None):
         super().__init__()
         self.linear = nn.Linear(d_model, n_experts)
+        # Tag so init_weights can special-case the gate for the optional
+        # zero-router-init trick (config.router_init_std); untagged Linears use
+        # the standard N(0, init_std) path.
+        self.linear._is_router = True
         self.topk = topk
         self.n_experts = n_experts
         routing_type = getattr(config, "routing_type", "baseline") if config is not None else "baseline"

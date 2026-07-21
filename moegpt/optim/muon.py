@@ -12,6 +12,8 @@ shapes keep the stacked same-shape matrix count constant so there are no
 recompiles.
 """
 
+import math
+
 import torch
 import torch._dynamo as _dynamo
 
@@ -78,12 +80,42 @@ def _muon_step_fused(stacked_grads, stacked_params, momentum_buffer, second_mome
 
 
 class MuonAdamW(torch.optim.Optimizer):
-    """Muon for 2D matrix params, AdamW for others (autoresearch structure)."""
+    """Muon for 2D matrix params, AdamW for others (autoresearch structure).
+
+    Optional update-norm capture (off by default): call ``enable_update_capture()``
+    before a ``step()`` and that step measures the ACTUALLY-APPLIED update ‖Δθ‖ per
+    param — the single most diagnostic training-dynamics signal, and the one grad-norm
+    can't stand in for under Muon (Newton-Schulz orthogonalization deliberately
+    decouples the step magnitude from the gradient magnitude). It is measured by a
+    pre/post diff around the fused kernels, so it needs no change to the compiled
+    step and adds a transient full-param clone ONLY on the armed step (freed right
+    after) — armed at the eval/stability cadence, so normal steps keep the
+    zero-overhead static-shape compile path. Populates ``self.last_update`` =
+    {id(p): (update_rms, weight_rms)} and the global scalars ``last_update_rms`` /
+    ``last_update_ratio`` (= ‖Δθ‖_RMS / ‖θ‖_RMS across all captured params).
+
+    Notes: (a) ``weight_rms`` is the POST-step ‖θ‖ (update ≪ weight so the ratio is
+    numerically unchanged vs pre-step). (b) The GLOBAL scalars pool AdamW-group
+    (embeddings/head/norms) and Muon-group (matrices/experts) params into one RMS —
+    dominated by the ~1B Muon expert elements, so it reads as an expert-update signal;
+    the per-component split (stability.collect_update_metrics) is the clean view.
+    (c) State is reset at the top of EVERY step(), so a read after an unarmed step
+    returns empty/None, never a stale value from an earlier armed step.
+    """
     def __init__(self, param_groups):
         super().__init__(param_groups, defaults={})
         z = lambda: torch.tensor(0.0, dtype=torch.float32, device="cpu")
         self._a_step=z(); self._a_lr=z(); self._a_b1=z(); self._a_b2=z(); self._a_eps=z(); self._a_wd=z()
         self._m_mom=z(); self._m_lr=z(); self._m_wd=z(); self._m_b2=z()
+        # update-norm capture (opt-in per step via enable_update_capture)
+        self._capture_update = False
+        self.last_update: dict = {}         # id(p) -> (update_rms, weight_rms)
+        self.last_update_rms = None         # global ‖Δθ‖_RMS over captured params
+        self.last_update_ratio = None       # global ‖Δθ‖_RMS / ‖θ‖_RMS
+
+    def enable_update_capture(self):
+        """Arm update-norm measurement for the NEXT step() only (auto-disarms)."""
+        self._capture_update = True
 
     def _step_adamw(self, group):
         for p in group['params']:
@@ -124,7 +156,56 @@ class MuonAdamW(torch.optim.Optimizer):
         torch._foreach_copy_(params, list(stacked_params.unbind(0)))
 
     @torch.no_grad()
+    def _capture_group(self, group, step_fn):
+        """Run one group's step_fn, measuring the applied ‖Δθ‖ per param via a pre/post
+        diff. Returns a list of (dsq, wsq, numel) so step() can aggregate a global RMS +
+        ratio. Only called on an armed step. Norms are batched with _foreach_norm and
+        moved to the host in ONE transfer per group (not two .item() per param) — the
+        default (non-grouped) expert path holds thousands of small param tensors, so a
+        per-param sync loop would stall the stream badly on the eval step."""
+        params = [p for p in group['params'] if p.grad is not None]
+        if not params:
+            return []
+        before = [p.detach().clone() for p in params]
+        step_fn(group)
+        after = [p.detach() for p in params]
+        deltas = torch._foreach_sub(after, before)          # Δθ per param
+        d_norms = torch.stack(torch._foreach_norm(deltas))  # L2 ‖Δθ‖ per param, on-device
+        w_norms = torch.stack(torch._foreach_norm(after))   # L2 ‖θ‖  per param (post-step)
+        d_h = d_norms.double().cpu().tolist()               # single host sync
+        w_h = w_norms.double().cpu().tolist()
+        agg = []
+        for p, dn, wn in zip(params, d_h, w_h):
+            nel = p.numel()
+            sq = math.sqrt(nel) if nel else 1.0
+            d_rms = dn / sq; w_rms = wn / sq                # ‖·‖_2 / sqrt(numel) = ‖·‖_RMS
+            self.last_update[id(p)] = (d_rms, w_rms)
+            agg.append((dn * dn, wn * wn, nel))
+        return agg
+
+    @torch.no_grad()
     def step(self, closure=None):
+        capture = self._capture_update
+        self._capture_update = False        # auto-disarm: this step only
+        # Always invalidate last-step capture state up front so a consumer can never read
+        # a value from an earlier armed step as if it were current (staleness guard). Only
+        # an armed step below repopulates it; an unarmed step leaves it empty/None.
+        self.last_update = {}
+        self.last_update_rms = None
+        self.last_update_ratio = None
+        agg = []
         for group in self.param_groups:
-            if group['kind'] == 'adamw': self._step_adamw(group)
-            elif group['kind'] == 'muon': self._step_muon(group)
+            if group['kind'] not in ('adamw', 'muon'):
+                continue
+            step_fn = self._step_adamw if group['kind'] == 'adamw' else self._step_muon
+            if capture:
+                agg.extend(self._capture_group(group, step_fn))
+            else:
+                step_fn(group)
+        if capture:
+            tot_dsq = sum(d for d, _, _ in agg); tot_wsq = sum(w for _, w, _ in agg)
+            tot_n = sum(nel for _, _, nel in agg)
+            if tot_n:
+                self.last_update_rms = math.sqrt(tot_dsq / tot_n)
+                w_rms = math.sqrt(tot_wsq / tot_n)
+                self.last_update_ratio = (self.last_update_rms / w_rms) if w_rms > 0 else None

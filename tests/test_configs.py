@@ -23,9 +23,11 @@ def test_scales_present_and_1b_matches_canonical_count():
         moe_expert_hidden=s.moe_expert_hidden, shared_expert_hidden=s.shared_expert_hidden,
         moe_dense_layers=s.moe_dense_layers, tie_embeddings=s.tie_embeddings,
     )
-    # the settled 1.34B / 117M point
-    assert r["total"] == 1_336_756_032
-    assert r["active"] == 117_000_000
+    # the settled 1B point. As of 2026-07-21 the shared expert is the same width as a
+    # routed expert (shared_hidden 256, not the old coarse 512), so the totals dropped
+    # from 1.337B/117M to 1.330B/110.5M (91.7% sparse).
+    assert r["total"] == 1_330_267_968
+    assert r["active"] == 110_511_936
 
 
 def test_get_scale_unknown_raises():
@@ -73,7 +75,10 @@ def test_sweep_env_carries_routing_and_extra():
 def test_scales_for_lists_searched_scales():
     assert "moe_1b" in scales_for("baseline")
     assert "proxy_d512" in scales_for("sinkhorn_bal")
-    assert scales_for("dynamic_top_p") == []  # not yet searched anywhere
+    # dynamic_top_p was searched at the TPP20 proxy scales (Phase 2b + Phase 3),
+    # but not at the settled 1B point.
+    assert "proxy_d512_tpp20" in scales_for("dynamic_top_p")
+    assert "moe_1b" not in scales_for("dynamic_top_p")
 
 
 def test_all_champions_have_provenance():

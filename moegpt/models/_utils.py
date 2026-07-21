@@ -20,6 +20,13 @@ def init_weights(module: nn.Module, config) -> None:
         std = config.init_std
         if getattr(module, "_is_residual", False):
             std /= math.sqrt(2 * config.n_layers)
+        # Optional router-gate init override (zero-router-init trick). When
+        # config.router_init_std is set, the tagged gate uses it INSTEAD of
+        # init_std (e.g. 0.0 -> uniform routing at step 0). Default None = the
+        # gate is init'd like any other Linear (unchanged behavior).
+        router_std = getattr(config, "router_init_std", None)
+        if router_std is not None and getattr(module, "_is_router", False):
+            std = router_std
         torch.nn.init.normal_(module.weight, mean=0.0, std=std)
         if module.bias is not None:
             torch.nn.init.zeros_(module.bias)
