@@ -1,57 +1,86 @@
-"""Hyper-connections: learned width/depth residual mixing across r branches.
-
-Replaces the standard residual with a HyperNetwork that mixes r parallel
-branches (static, or input-dependent when ``dynamic=True``). Used by
-HyperTransformerBlock / HyperGPTModel.
-"""
-
+from __future__ import annotations
+from typing import Tuple
 import torch
 from torch import nn
+from torch.nn import functional as F
+ALPHA_INIT = 0.01
+MHC_EPS = 1e-06
 
+def sinkhorn_knopp(logits: torch.Tensor, n_iters: int, eps: float=MHC_EPS) -> torch.Tensor:
+    matrix = torch.softmax(logits, dim=-1) + eps
+    matrix = matrix / (matrix.sum(dim=-2, keepdim=True) + eps)
+    for _ in range(n_iters - 1):
+        matrix = matrix / (matrix.sum(dim=-1, keepdim=True) + eps)
+        matrix = matrix / (matrix.sum(dim=-2, keepdim=True) + eps)
+    return matrix
 
-class HyperNetwork(nn.Module):
-    def __init__(self, num_branches, dim, layer_id, dynamic=False):
+class ManifoldHyperConnection(nn.Module):
+
+    def __init__(self, n_branches: int, d_model: int, dynamic: bool=True, sinkhorn_iters: int=20, index: int=0) -> None:
         super().__init__()
-
-        self.num_branches = num_branches
-        self.layer_id = layer_id
+        if n_branches < 1:
+            raise ValueError(f'hc_branches must be >= 1, got {n_branches}')
+        (self.n, self.d) = (n_branches, d_model)
         self.dynamic = dynamic
+        self.sinkhorn_iters = sinkhorn_iters
+        n = n_branches
+        self.b_pre = nn.Parameter(torch.zeros(n))
+        self.b_post = nn.Parameter(torch.zeros(n))
+        self.b_res = nn.Parameter(torch.zeros(n * n))
+        if dynamic:
+            self.phi = nn.Linear(n * d_model, 2 * n + n * n, bias=False)
+            self.phi._mhc_init_seed = 141000 + index
+            self.alpha = nn.Parameter(torch.full((3,), ALPHA_INIT))
 
-        self.static_beta = nn.Parameter(torch.ones((self.num_branches)))
-
-        init_alpha0 = torch.zeros((self.num_branches, 1))
-        init_alpha0[layer_id % num_branches, 0] = 1.
-        self.static_alpha = nn.Parameter(torch.cat([init_alpha0, torch.eye((num_branches))], dim=1))
-
+    def operators(self, x: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        n = self.n
+        (B, T) = x.shape[:2]
+        pre = self.b_pre.expand(B, T, n)
+        post = self.b_post.expand(B, T, n)
+        if not self.dynamic:
+            H_res = sinkhorn_knopp(self.b_res.view(n, n), self.sinkhorn_iters).expand(B, T, n, n)
+            return (torch.sigmoid(pre) + MHC_EPS, 2.0 * torch.sigmoid(post), H_res)
+        res = self.b_res.view(n, n).expand(B, T, n, n)
         if self.dynamic:
-            self.dynamic_alpha_fn = nn.Parameter(torch.zeros((dim, num_branches + 1)))
-            self.dynamic_alpha_scale = nn.Parameter(torch.ones(1,) * 0.01)
-            self.dynamic_beta_fn = nn.Parameter(torch.zeros((dim, ), ))
-            self.dynamic_beta_scale = nn.Parameter(torch.ones(1,) * 0.01)
-            self.layer_norm = nn.LayerNorm(dim)
+            with torch.autocast(device_type=x.device.type, enabled=False):
+                v = x.reshape(B, T, n * self.d).float()
+                inv_rms = torch.rsqrt(v.square().mean(dim=-1, keepdim=True) + MHC_EPS)
+                proj = F.linear(v, self.phi.weight.float()) * inv_rms
+            a = self.alpha.float()
+            pre = pre + a[0] * proj[..., :n]
+            post = post + a[1] * proj[..., n:2 * n]
+            res = res + a[2] * proj[..., 2 * n:].view(B, T, n, n)
+        H_pre = torch.sigmoid(pre) + MHC_EPS
+        H_post = 2.0 * torch.sigmoid(post)
+        H_res = sinkhorn_knopp(res, self.sinkhorn_iters)
+        return (H_pre, H_post, H_res)
 
-    def width_connection(self, h):
-        # h: [B, T, r, d]
-        if self.dynamic:
-            norm_h = self.layer_norm(h)
-            wc_weight = norm_h @ self.dynamic_alpha_fn   # [B, T, r, r+1]
-            wc_weight = torch.tanh(wc_weight)
-            dynamic_alpha = wc_weight * self.dynamic_alpha_scale
-            alpha = dynamic_alpha + self.static_alpha[None, None, ...]
+    @staticmethod
+    def read(x: torch.Tensor, H_pre: torch.Tensor) -> torch.Tensor:
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            return (H_pre.to(x.dtype).unsqueeze(-1) * x).sum(dim=-2)
 
-            dc_weight = norm_h @ self.dynamic_beta_fn    # [B, T, r]
-            dc_weight = torch.tanh(dc_weight)
-            dynamic_beta = dc_weight * self.dynamic_beta_scale
-            beta = dynamic_beta + self.static_beta[None, None, ...]
-        else:
-            alpha = self.static_alpha[None, None, ...]   # [1, 1, r, r+1]
-            beta = self.static_beta[None, None, ...]     # [1, 1, r]
+    @staticmethod
+    def write(x: torch.Tensor, y: torch.Tensor, H_post: torch.Tensor, H_res: torch.Tensor) -> torch.Tensor:
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            carried = (H_res.to(x.dtype).unsqueeze(-1) * x.unsqueeze(-2)).sum(dim=-3)
+            return carried + H_post.to(x.dtype).unsqueeze(-1) * y.to(x.dtype).unsqueeze(-2)
 
-        # width connection: [B, T, r+1, d]
-        mix_h = alpha.transpose(-1, -2) @ h
-        return mix_h, beta
+class ManifoldHyperHead(nn.Module):
 
-    def depth_connection(self, mix_h, h_o, beta):
-        # h_o: [B, T, d]; beta: [B, T, r] or [1, 1, r]; mix_h: [B, T, r+1, d]
-        h = torch.einsum("bld,blr->blrd", h_o, beta) + mix_h[..., 1:, :]
-        return h
+    def __init__(self, n_branches: int, d_model: int) -> None:
+        super().__init__()
+        (self.n, self.d) = (n_branches, d_model)
+        self.fn = nn.Linear(n_branches * d_model, n_branches, bias=False)
+        self.fn._mhc_init_seed = 141999
+        self.base = nn.Parameter(torch.zeros(n_branches))
+        self.scale = nn.Parameter(torch.ones(1))
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        (B, T) = x.shape[:2]
+        with torch.autocast(device_type=x.device.type, enabled=False):
+            flat = x.reshape(B, T, self.n * self.d).float()
+            inv_rms = torch.rsqrt(flat.square().mean(dim=-1, keepdim=True) + MHC_EPS)
+            mixes = F.linear(flat, self.fn.weight.float()) * inv_rms
+            pre = torch.sigmoid(mixes * self.scale.float() + self.base.float()) + MHC_EPS
+            return (pre.to(x.dtype).unsqueeze(-1) * x).sum(dim=-2)

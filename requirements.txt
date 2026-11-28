@@ -1,0 +1,6 @@
+numpy>=1.24
+PyYAML>=6
+tiktoken>=0.7
+wandb>=0.19
+datasets>=3
+pytest>=8

@@ -1,0 +1,260 @@
+{
+  "source_commit": "c23c92a69c019327778b2e397e92645dea0cf183",
+  "files": {
+    "moegpt/models/__init__.py": {
+      "source_path": "moegpt/models/__init__.py",
+      "source_sha256": "1a1809bf626bb9e363e330d8e4815341c1ff77e62aa1a16e76ed76aa1b4ccd5d",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/models/_blocks.py": {
+      "source_path": "moegpt/models/_blocks.py",
+      "source_sha256": "e9baabf19178648bf5a574ab00df691e9dca1f8d685a76510efe9e53b3033edf",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/models/_utils.py": {
+      "source_path": "moegpt/models/_utils.py",
+      "source_sha256": "96421db2172e1db7420696a02b20120e16010e06cfef1fe7ba2a944b662de793",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/models/config.py": {
+      "source_path": "moegpt/models/config.py",
+      "source_sha256": "9008473958ad5c3e65aac03bc4160cb3d811068088cbdc8daaf0276051dae85c",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/models/gpt.py": {
+      "source_path": "moegpt/models/gpt.py",
+      "source_sha256": "3cdc2c90f3408556a75e35fcb5bef771e81fb12c16579ac017c63cb98992de82",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/models/hyper_gpt.py": {
+      "source_path": "moegpt/models/hyper_gpt.py",
+      "source_sha256": "5674c7a8c48f0d98bdbdf5f05bc9aa0466b2c13edebc4b92d455e7dcff5a3a23",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/models/registry.py": {
+      "source_path": "moegpt/models/registry.py",
+      "source_sha256": "68d444aec62e2a70fa54ff45ebaca2b1c40fa95b5d0f1115652ff1baa40f0e51",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/__init__.py": {
+      "source_path": "moegpt/layers/__init__.py",
+      "source_sha256": "d5b7fe61466a8d98c93a1faa212cab8482465e65c4d571329fae418dfd59d64f",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/_quack.py": {
+      "source_path": "moegpt/layers/_quack.py",
+      "source_sha256": "c9d6bb27e2c96967d3600036a8dc0d6c93788e46e6baface36747c81978dfa96",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/attention/__init__.py": {
+      "source_path": "moegpt/layers/attention/__init__.py",
+      "source_sha256": "4725dead72e41360ff0b57c12b55c859ddd44255c0ec1b603ca464934d75a21b",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/attention/gated.py": {
+      "source_path": "moegpt/layers/attention/gated.py",
+      "source_sha256": "9509ade58a726672944a55e72f493f4d864e6ba2cb56c4bd0ae2b4edd5431e44",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/attention/kda.py": {
+      "source_path": "moegpt/layers/attention/kda.py",
+      "source_sha256": "f2652d9dac3463e63d3f9a88a32e0aef2ba94382f2771f1b60c20b072701561d",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/attention/mamba2.py": {
+      "source_path": "moegpt/layers/attention/mamba2.py",
+      "source_sha256": "0a9639481c989ad88ca281310a44beaddfbf94dc23da354722252556a705dea1",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/attention/mla.py": {
+      "source_path": "moegpt/layers/attention/mla.py",
+      "source_sha256": "3aeb9dfac54151c9a998d09fd4e31ca4b6cc754ecf33febc335533d770a353ad",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/attention/rope.py": {
+      "source_path": "moegpt/layers/attention/rope.py",
+      "source_sha256": "83775b845f79ad74b93f0cd910dedf406741b88ff2f649ebb6be78a2a0af7330",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/attention/softmax.py": {
+      "source_path": "moegpt/layers/attention/softmax.py",
+      "source_sha256": "b2fc9bfaae9aeec41d8b0d008b644dcd897a53a6b2817e10d63011d30581c04a",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/cross_entropy.py": {
+      "source_path": "moegpt/layers/cross_entropy.py",
+      "source_sha256": "3c88c04947ec626f2930e80a1521ae8ae0b5bdef157960ed8ec7a8d9a9071311",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/hyper_connections.py": {
+      "source_path": "moegpt/layers/hyper_connections.py",
+      "source_sha256": "8c55ca0532b7a6915b5a18e5d847b35c47d2c0d1b7cb0e56b4dda058ddd8295c",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/moe/__init__.py": {
+      "source_path": "moegpt/layers/moe/__init__.py",
+      "source_sha256": "52dca96374077aaefba25bf14b58df60127bbf8e0296b12606f2c172c1a86350",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/moe/block.py": {
+      "source_path": "moegpt/layers/moe/block.py",
+      "source_sha256": "7405b593e4a3347bbc718b04dcda6a66f55daadf4c30b9ad2469e32a130e4696",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/moe/ep.py": {
+      "source_path": "moegpt/layers/moe/ep.py",
+      "source_sha256": "0dfd7f7c6bfb86a3cc240b8844e5c6c9ee8426814d87581e4dec44329ca47f7e",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/moe/expert.py": {
+      "source_path": "moegpt/layers/moe/expert.py",
+      "source_sha256": "3176a582623c2637c289e5c6e0953b5518f2b83a5a19f906c482a3be43ec5b09",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/moe/gmm.py": {
+      "source_path": "moegpt/layers/moe/gmm.py",
+      "source_sha256": "34e70675444b031b9a698a13f71f61b912a86238e691e6d82956277ecd7a8f1e",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/moe/param_count.py": {
+      "source_path": "moegpt/layers/moe/param_count.py",
+      "source_sha256": "9f325204b812b3f900a0edfb1a7067a400ce43fe33dbb34797940935c174a769",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/moe/router.py": {
+      "source_path": "moegpt/layers/moe/router.py",
+      "source_sha256": "a30c4c7856fd3c41d1c1cdb4dcfb928d78ccda0635d83944beced2e48e589928",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/norm.py": {
+      "source_path": "moegpt/layers/norm.py",
+      "source_sha256": "8993e1f7cbe7cb008407571e2dc9a404586427a75001ce60a11f10232f90caf0",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/residual_path.py": {
+      "source_path": "moegpt/layers/residual_path.py",
+      "source_sha256": "d32c29dba7080e92ce6af7ab6986a35766d55ffeb4597c08333ff432b0b86c49",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/layers/swiglu.py": {
+      "source_path": "moegpt/layers/swiglu.py",
+      "source_sha256": "3829df75569c51686eb7893588174511803d5c488d3548cb3dcf7be6a18e6b0c",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/data/__init__.py": {
+      "source_path": "moegpt/data/__init__.py",
+      "source_sha256": "bf515d949d3b5686a810cda6e3c024ff919150da396b90f92e8f6cf4c3c524a8",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/data/dataset.py": {
+      "source_path": "moegpt/data/dataset.py",
+      "source_sha256": "3c8cf20c897caa00a5b1cf4f5c5dac96873c954b4a60f68ddb5b157e2155a7b9",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/data/loader.py": {
+      "source_path": "moegpt/data/loader.py",
+      "source_sha256": "c24a85aaa0ea3e6d9af0aef569789ce2bf6a50419017c3312a25da205444373c",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/data/tokenizer.py": {
+      "source_path": "moegpt/data/tokenizer.py",
+      "source_sha256": "cfdcdc58aba42c5584bed5156975abb09f0a20cf1f81b6564437190568499c74",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/optim/adamw.py": {
+      "source_path": "moegpt/optim/adamw.py",
+      "source_sha256": "4f147f90430cdf443698841a24c7b4a2cc82f9c0de827891eec4abcd704483f8",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/routing/base.py": {
+      "source_path": "moegpt/routing/base.py",
+      "source_sha256": "a7b60af246c2ba0b007610a0d909e3016ac2797ada3a96e80c48f1a8461ef71c",
+      "adaptation": "Removed evolved-module loader; stripped comments/docstrings."
+    },
+    "moegpt/routing/sinkhorn.py": {
+      "source_path": "moegpt/routing/sinkhorn.py",
+      "source_sha256": "a12cedf378bd2b47df81afdbda9908cbee7daa4a860ddfa4393f1dc5b057e42f",
+      "adaptation": "comments/docstrings removed; executable AST retained"
+    },
+    "moegpt/utils/expert_metrics.py": {
+      "source_path": "moegpt/utils/expert_metrics.py",
+      "source_sha256": "54c054d96171f638632e34db9f775d7e5c90004c5a5510c77a9e9ba3e36b403c",
+      "adaptation": "comments/docstrings removed; executable AST retained; selected runtime primitives only"
+    },
+    "prepare_data.py": {
+      "source_path": "runpod/prepare_fineweb.py",
+      "source_sha256": "24a84ae595b514f32796df314df93b8a0403823aeca5b6b95e17ba08a45bbe00",
+      "adaptation": "Comments/docstrings removed; added an error on incomplete token preparation."
+    },
+    "training_math.py": {
+      "source_path": "train.py",
+      "source_sha256": "334d96abf06012f35dda5f9b4f0da94bc55afd6f078e089a2c0be006d18939a8",
+      "adaptation": "comments/docstrings removed; executable AST retained; selected runtime primitives only"
+    },
+    "moegpt/layers/peri_ln.py": {
+      "source_path": "moegpt/routing/sigmoid_global_lflb.py",
+      "adaptation": "Only scalar Residual class, renamed ScalarPeriLN; no router implementation or lineage."
+    }
+  },
+  "notes": [
+    "Standalone training entry point; no research orchestration, reports, skills, historical artifacts or source Git history copied.",
+    "All exported routing uses the scalar Peri-LN backbone explicitly."
+  ],
+  "export_sha256": {
+    ".gitignore": "c6a2d83db5265ce51742e5bb1b90b9cd66a19e4008ef3954a9f91c1ec875bc52",
+    "README.md": "044126e3ab047bf43780899dfec0c10fc2955df97e3c2b0d821e461f8039c08b",
+    "configs/51m-128m.yaml": "d542b4162005e93afcb9ac443d753fba6426675d2bacf42a80cb5fcf0832bfcf",
+    "configs/d768-L12.yaml": "f9176c0db51b859121204eed16a92c895ebc95ea3f04d8d8a07f3a0a26345a33",
+    "configs/d768-L16.yaml": "6612886814aa808853f40456fc734e235d543a9140e65b8668698b8faa771fa3",
+    "configs/d768-L24.yaml": "65c94a1b4f665cfefb3cf0ba73c84eb0531bde85acf023aafd27121c05fa6255",
+    "configs/q12-96m.yaml": "fb1097e7c329a658ab4bbd32ceb6974c7e00d600f1e1fd9eef953c1ee9cca915",
+    "configs/q16-187m.yaml": "1b8b36993471b84c01a91b56bb95b93c22ed1ba103588f170ccb093264090431",
+    "moegpt/__init__.py": "0fe3ecbf517190c7f04c2136df88e7e03fc72ee0d53aa5259ceba2170b4a9c17",
+    "moegpt/data/__init__.py": "773d4c4820356444054698feced591ce11d946a97eb780310602d5542decd074",
+    "moegpt/data/dataset.py": "529890a22d8c39a0437f848ded91b42c3bdcc1246430a67d21d0523975369940",
+    "moegpt/data/loader.py": "f048a3d0447be91dd3aa39c87f435f1e789be9aaf412c266c5d8580010f60668",
+    "moegpt/data/tokenizer.py": "db99339c7d04a2faa35050f02ce80f7e699c4eb33085f07362bf1b7dc54b379c",
+    "moegpt/layers/__init__.py": "c045bd1527a2057d9fcb136662e056a7d8595c8b49eaa0ae6a9f5772fe0760c4",
+    "moegpt/layers/_quack.py": "425ac884280a745b976e0cb900ddf7862e3a695c3f0c8d68bf87d865104d125f",
+    "moegpt/layers/attention/__init__.py": "7ff50bea210ce6850b7e973f2e5d99319c2b0834119a37fb922ff9dcae7a6a98",
+    "moegpt/layers/attention/gated.py": "4b82fb479a205b9b3b385313024f1f7bf3454bf05aceccc8a8b6c60777e7559f",
+    "moegpt/layers/attention/kda.py": "2ccd07c4bc37c2df3b619ee5e435343023f56a5ad769f99857349d841429eecd",
+    "moegpt/layers/attention/mamba2.py": "c23a6398076c556e9a5b59dd3b93b3a58a952911bbb0e8e71373584b1004c242",
+    "moegpt/layers/attention/mla.py": "d50c7414090ccd91d9c47bc72dee3c0119deec56aa5c90f4e1f7e2f2df5c8e62",
+    "moegpt/layers/attention/rope.py": "5dd9360fe64fe5125f04c0d7499c13a6ec81d9223bbbd2aafd31cc95c65ea40b",
+    "moegpt/layers/attention/softmax.py": "d4d13316834439531daf80ee2f24315f160c0c966cfad8b793cca591c3cfad9a",
+    "moegpt/layers/cross_entropy.py": "fdbad01b0a6f9e2b12a1ae9fa98c0ac67c3e8c30f83d429082f05885cff85a29",
+    "moegpt/layers/hyper_connections.py": "f00e5b0479204ed1d30ad1cf827d192de376a25e343b01fe0662643c6a6c1a55",
+    "moegpt/layers/moe/__init__.py": "95e22930e905a85f20d83a4a8d32e4ada60b110a0b77d564eed99b051b13e660",
+    "moegpt/layers/moe/block.py": "9074f2879d1cd3032d104d94a9b27bede37f8a424eff2c373bcfb6bf4d583713",
+    "moegpt/layers/moe/ep.py": "ba421b65ddcc70ab591575d35d195c5208c386c2db2d4f8554dfbf7881a8437f",
+    "moegpt/layers/moe/expert.py": "b19a6551927e24f3c4e17b02a5b7efab345c5bca970af7978550c9d6c3db0f03",
+    "moegpt/layers/moe/gmm.py": "e79940f1f8ff1ef443d9b3468801c9cc1fbe407e4ea132515df690da0a539f29",
+    "moegpt/layers/moe/param_count.py": "a82372cf95a4777962d081601c1140f07429e6b97d48b242ab5cbc9b55d4b2b6",
+    "moegpt/layers/moe/router.py": "bc660134e4b3b9181f36ad0cb53f5f477a631e9149572227cf6d69d954e6395f",
+    "moegpt/layers/norm.py": "f54e03c9095eadb627cba5822016d31cdbe8f2c28fdd9e0345c2f8c5688d297a",
+    "moegpt/layers/peri_ln.py": "c33ecf41cef96c595ddee56ccfe75348bdec370630c64d35a3d1a7d4851416c8",
+    "moegpt/layers/residual_path.py": "bf4ec220e325fdf5fb47695047ff7875017556b0807c91ad261d8fb9df1a700b",
+    "moegpt/layers/swiglu.py": "db512581ce878e3916d10b69dc561c2f330a8a1bc8ddd94baa5554f48161d3ae",
+    "moegpt/models/__init__.py": "0817dcfb16a4966a4f096c385123bb7fb2646f1ffd1a3f2b8c6c9eea4ddb15b7",
+    "moegpt/models/_blocks.py": "cb1215e8f8505392330cafcda1f73973dbe94cfd560734774d3c61e6c5c06899",
+    "moegpt/models/_utils.py": "06140b019becdb8c6ba5acc501b54fe7e290bce9429bba15bc0c7568eed5cf21",
+    "moegpt/models/config.py": "779e6043bf6cbadd7f125fd9fb7df4a8fcf85362942d4f83b961e514fb5bb048",
+    "moegpt/models/gpt.py": "68187625328b471953bc16809506bc8118652bd801a053f39a281dcc9d2a40b5",
+    "moegpt/models/hyper_gpt.py": "e433617f19f3bc164d900a9219e2d5e6cc99c29687b4d305510af13a0b1c1bf5",
+    "moegpt/models/registry.py": "a8e60ea702ed79672c29338388cd25eebfc15c8030768b0087e3f76f63a985f8",
+    "moegpt/optim/__init__.py": "9e6e5e2918e659eb469509c9eea7a1d1a503ebbd415801ad66a5c8698459ecca",
+    "moegpt/optim/adamw.py": "20526fec9c5765ae55e9aa33db9883fe7aeed9f73fcceca07bcfdfce1d6d6301",
+    "moegpt/routing/__init__.py": "068790a6931c9dc34f9d51d68c72f4f157c18cbc4956f4a75d9e53ceccadd2ca",
+    "moegpt/routing/base.py": "7e280f6541ffe979ea5d3571fa412cb6e9aec5ddb9d79bff40e2cef5f45ad3d9",
+    "moegpt/routing/sinkhorn.py": "6fbb3fd29ce6feee3f89d54a3342e94e2312d74dbf0c86d74a5d57f3ceb683ef",
+    "moegpt/utils/__init__.py": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "moegpt/utils/expert_metrics.py": "f4110330248a9613f5b612322c9b27d9343af879c4be47fde3a5bbdeb9d6e0b6",
+    "prepare_data.py": "450013b5607089796f82d48977b735116cdb9d4b3ebdf8c9ce3a9ff89dadee94",
+    "pyproject.toml": "76c65e13e45b04a7b6dbcbad9beb1ce0a9ded9f05f4e11658701d020e69a1779",
+    "requirements.txt": "325d5fee56ddaa96f2bd564411ddf5ce17bf57fd15d4dd6ec4707ad86d825ec8",
+    "tests/test_smoke.py": "0af3a2e8524ece9457315b3b13dad304f39f64f3cf15dd64d755b043275a18ef",
+    "train.py": "1d346ab77f9010a365513f20a6135018f31b4228df5dafdccc142f5bfee3ae0a",
+    "training_math.py": "148e99278b07675f6d15bf70f47e251a87d6e887ac08fe897914a375f1205c4a"
+  }
+}

@@ -1,26 +1,17 @@
-"""Transformer building blocks + per-layer FF/attention builders.
-
-Dense-vs-MoE and the attention variant are both decided per layer from config,
-matching the original ``_build_ff`` / ``_build_attn`` dispatch.
-"""
-
 from __future__ import annotations
-
+import os as _os
 from typing import Optional
-
 import torch
 from torch import nn
-
 from ..layers.attention import build_attention
-from ..layers.hyper_connections import HyperNetwork
+from ..layers.hyper_connections import ManifoldHyperConnection
+from ..layers.moe.block import MoEBlock
 from ..layers.norm import get_norm_layer
 from ..layers.swiglu import SwiGLU
-from ..moe.block import MoEBlock
 from .config import GPTConfig
-
+_NVTX = _os.environ.get('MOEGPT_NVTX', '0') == '1' and torch.cuda.is_available()
 
 class FeedForward(nn.Module):
-    """Position-wise dense feed-forward network (SwiGLU) used in dense layers."""
 
     def __init__(self, config: GPTConfig) -> None:
         super().__init__()
@@ -32,71 +23,64 @@ class FeedForward(nn.Module):
         x = self.dropout(x)
         return x
 
-
-def build_ff(config: GPTConfig, layer_id: Optional[int] = None) -> nn.Module:
-    """Build the per-layer feed-forward sublayer (dense SwiGLU or MoEBlock).
-
-    Layers with index < moe_dense_layers use a plain dense SwiGLU FFN, the rest
-    use MoEBlock (DeepSeek convention: keep the first layer(s) dense because the
-    router is unstable on the rawest representations). When layer_id is None the
-    decision falls back purely to n_experts.
-    """
-    dense_layers = getattr(config, "moe_dense_layers", 0)
+def build_ff(config: GPTConfig, layer_id: Optional[int]=None) -> nn.Module:
+    dense_layers = getattr(config, 'moe_dense_layers', 0)
     is_dense = config.n_experts <= 1 or (layer_id is not None and layer_id < dense_layers)
     return FeedForward(config) if is_dense else MoEBlock(config)
-
-
-# Kept as a thin alias for callers using the original private name.
 _build_ff = build_ff
 _build_attn = build_attention
 
-
 class TransformerBlock(nn.Module):
-    """A single Transformer block: pre-norm self-attention + feed-forward."""
 
-    def __init__(self, config: GPTConfig, layer_id: Optional[int] = None) -> None:
+    def __init__(self, config: GPTConfig, layer_id: Optional[int]=None) -> None:
         super().__init__()
         self.ln1 = get_norm_layer(config.norm_layer_type, config.d_model)
-        self.attn = build_attention(config)
+        self.attn = build_attention(config, layer_id=layer_id)
         self.ln2 = get_norm_layer(config.norm_layer_type, config.d_model)
         self.ff = build_ff(config, layer_id=layer_id)
+        from ..routing.base import residual_path_class
+        rp_cls = residual_path_class(config)
+        if rp_cls is not None:
+            with torch.random.fork_rng(devices=[]):
+                self.rp = rp_cls(config, 0 if layer_id is None else layer_id)
+        else:
+            self.rp = None
 
-    def forward(self, x: torch.Tensor, kv: Optional[torch.Tensor] = None) -> torch.Tensor:
-        # pre-norm + residual
+    def forward(self, x: torch.Tensor, kv: Optional[torch.Tensor]=None) -> torch.Tensor:
+        if self.rp is not None:
+            rp = self.rp
+            x = rp.combine(x, self.attn(rp.pre(self.ln1(x), 'attn'), kv), 'attn')
+            x = rp.combine(x, self.ff(rp.pre(self.ln2(x), 'ff')), 'ff')
+            return x
+        if _NVTX:
+            with torch.cuda.nvtx.range('attn'):
+                x = x + self.attn(self.ln1(x), kv)
+            with torch.cuda.nvtx.range('ff/moe'):
+                x = x + self.ff(self.ln2(x))
+            return x
         x = x + self.attn(self.ln1(x), kv)
         x = x + self.ff(self.ln2(x))
         return x
 
-
 class HyperTransformerBlock(nn.Module):
-    """Transformer block with hyper-connections replacing residuals.
-
-    Each sublayer (attention, FFN) gets its own HyperNetwork that mixes r
-    branches. Forward expects h of shape (B, T, r, d) and returns the same.
-    """
 
     def __init__(self, config: GPTConfig, layer_id: int) -> None:
         super().__init__()
-        r = config.hc_branches
-        d = config.d_model
-
-        self.hyper_attn = HyperNetwork(r, d, layer_id, dynamic=config.dynamic_hyper)
+        (n, d) = (config.hc_branches, config.d_model)
+        kw = dict(dynamic=config.hc_dynamic, sinkhorn_iters=config.hc_sinkhorn_iters)
         self.ln1 = get_norm_layer(config.norm_layer_type, d)
-        self.attn = build_attention(config)
-
-        self.hyper_ff = HyperNetwork(r, d, layer_id, dynamic=config.dynamic_hyper)
+        self.attn = build_attention(config, layer_id=layer_id)
         self.ln2 = get_norm_layer(config.norm_layer_type, d)
         self.ff = build_ff(config, layer_id=layer_id)
+        with torch.random.fork_rng(devices=[]):
+            self.hc_attn = ManifoldHyperConnection(n, d, index=2 * layer_id, **kw)
+            self.hc_ff = ManifoldHyperConnection(n, d, index=2 * layer_id + 1, **kw)
 
     def forward(self, h: torch.Tensor) -> torch.Tensor:
-        # h: [B, T, r, d]
-        # --- attention ---
-        mix_h, beta = self.hyper_attn.width_connection(h)
-        h_o = self.attn(self.ln1(mix_h[..., 0, :]))        # [B, T, d]
-        h = self.hyper_attn.depth_connection(mix_h, h_o, beta)  # [B, T, r, d]
-
-        # --- feed-forward ---
-        mix_h, beta = self.hyper_ff.width_connection(h)
-        h_o = self.ff(self.ln2(mix_h[..., 0, :]))          # [B, T, d]
-        h = self.hyper_ff.depth_connection(mix_h, h_o, beta)    # [B, T, r, d]
+        (H_pre, H_post, H_res) = self.hc_attn.operators(h)
+        y = self.attn(self.ln1(ManifoldHyperConnection.read(h, H_pre)))
+        h = ManifoldHyperConnection.write(h, y, H_post, H_res)
+        (H_pre, H_post, H_res) = self.hc_ff.operators(h)
+        y = self.ff(self.ln2(ManifoldHyperConnection.read(h, H_pre)))
+        h = ManifoldHyperConnection.write(h, y, H_post, H_res)
         return h

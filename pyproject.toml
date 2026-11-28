@@ -1,91 +1,17 @@
 [build-system]
-requires = ["setuptools>=61.0", "wheel"]
+requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "moegpt"
-version = "0.1.0"
-description = "From-scratch granular Mixture-of-Experts GPT trainer with the Muon optimizer."
-readme = "README.md"
+name = "moeevolve-training"
+version = "0.2.0"
+description = "Standalone Mamba-2 MoE AdamW training"
 requires-python = ">=3.10"
-license = { text = "Proprietary" }
-authors = [{ name = "soumajs" }]
-# Core runtime deps. torch/flash-attn are provided by the training-pod base
-# image (custom-built, version-pinned) and are intentionally NOT pinned here —
-# never let pip replace the pod's torch (see CLAUDE.md). Install extras with
-# `pip install --user --no-deps`.
-dependencies = [
-    "numpy",
-    "matplotlib",
-    "tiktoken",
-    "pyarrow",
-]
-
-[project.optional-dependencies]
-# Experiment tooling used by the HPO / autoresearch launchers and logging.
-tracking = ["wandb"]
-dev = ["ruff>=0.5", "pytest>=7"]
-
-[tool.setuptools]
-# train.py is the thin root entrypoint (single-file module); the model / optim /
-# MoE / data / utils code is packaged under moegpt (timm-style layout).
-py-modules = ["train"]
+license = {text = "Proprietary"}
+dependencies = ["numpy>=1.24", "PyYAML>=6"]
 
 [tool.setuptools.packages.find]
 include = ["moegpt*"]
 
-[tool.ruff]
-# NOTE on formatting: we run `ruff check` (correctness: pyflakes, imports,
-# bugbear) as the lint gate, but do NOT enforce `ruff format`. The existing
-# model/optimizer code is written in a deliberately dense "autoresearch" style
-# (semicolon-packed fused kernels, information-dense comment blocks); blanket
-# auto-formatting would produce a huge, blame-destroying diff over load-bearing
-# numeric code for no correctness gain. New standalone modules should be written
-# format-clean, but legacy files are left as-is.
-line-length = 120
-target-version = "py310"
-# Research trees carry generated YAMLs, plot scripts, and pod-only snippets that
-# are not part of the importable package; keep lint focused on the core.
-extend-exclude = [
-    "evolve",
-    "**/__pycache__",
-    "*.ipynb",
-]
-
-[tool.ruff.lint]
-# Pragmatic set for a research codebase: pyflakes (F) catches real bugs
-# (undefined names, unused imports), pycodestyle errors (E), import order (I),
-# and a few bugbear (B) checks. We deliberately do NOT enable line-length (E501)
-# as an error — long, information-dense comment blocks are idiomatic here.
-select = ["F", "E", "I", "B"]
-ignore = [
-    "E501",   # line too long — allowed; comments are dense by design
-    "E741",   # ambiguous var name (l, O) — appears in math code (e.g. loss `l`)
-    "B008",   # function call in default arg — used intentionally in a few places
-    # The fused Muon/AdamW optimizer kernels (train.py MuonAdamW) are written in
-    # a deliberately dense "autoresearch" style: semicolon-packed statements and
-    # inline `if cond: continue` in the hot path. This is idiomatic for that code
-    # and load-bearing numeric logic — reformatting risks subtle bugs for no
-    # readability gain. Allow the compact forms repo-wide.
-    "E701",   # multiple statements on one line (colon)
-    "E702",   # multiple statements on one line (semicolon)
-    "E731",   # lambda assignment — used as a tiny tensor-zero factory in MuonAdamW
-]
-
-[tool.ruff.lint.per-file-ignores]
-# moegpt package __init__ files use PEP 562 module __getattr__ for lazy
-# torch-dependent exports; the names in __all__ are resolved there, not by a
-# top-level import, so F822 (undefined name in __all__) is a false positive.
-"moegpt/__init__.py" = ["F822"]
-"moegpt/models/__init__.py" = ["F822"]
-"moegpt/moe/__init__.py" = ["F822"]
-"moegpt/data/__init__.py" = ["F822"]
-"moegpt/utils/__init__.py" = ["F822"]
-# train.py sets NCCL / quack env vars at the top (before importing torch) so the
-# settings take effect; the subsequent imports are intentionally not at the very
-# top of the file.
-"train.py" = ["E402"]
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"

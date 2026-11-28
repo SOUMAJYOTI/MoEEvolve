@@ -1,23 +1,12 @@
-"""GPT-2 BPE tokenizer wrapper (via tiktoken).
-
-Exposes the small encode / decode / vocab_size surface used by the rest of the
-package. Uses the standard GPT-2 vocabulary (50,257 tokens).
-"""
-
 from __future__ import annotations
-
 from dataclasses import dataclass, field
 from typing import Iterable, List
-
 import tiktoken
-
 
 @dataclass
 class GPT2Tokenizer:
-    """Pretrained GPT-2 BPE tokenizer."""
-
-    encoding_name: str = "gpt2"
-    _enc: "tiktoken.Encoding" = field(init=False, repr=False)
+    encoding_name: str = 'gpt2'
+    _enc: 'tiktoken.Encoding' = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self._enc = tiktoken.get_encoding(self.encoding_name)
@@ -31,8 +20,19 @@ class GPT2Tokenizer:
         return self._enc.eot_token
 
     def encode(self, s: str) -> List[int]:
-        # encode_ordinary skips special tokens — matches nanoGPT's prepare scripts.
         return self._enc.encode_ordinary(s)
 
     def decode(self, ids: Iterable[int]) -> str:
-        return self._enc.decode(list(ids))
+        n = self._enc.n_vocab
+        (out, chunk) = ([], [])
+        for i in ids:
+            if 0 <= i < n:
+                chunk.append(i)
+            else:
+                if chunk:
+                    out.append(self._enc.decode(chunk))
+                    chunk = []
+                out.append(f'<pad:{i}>')
+        if chunk:
+            out.append(self._enc.decode(chunk))
+        return ''.join(out)
