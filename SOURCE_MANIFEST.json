@@ -198,15 +198,16 @@
   },
   "notes": [
     "Standalone training entry point; no research orchestration, reports, skills, historical artifacts or source Git history copied.",
-    "All exported routing uses the scalar Peri-LN backbone explicitly."
+    "All exported routing uses the scalar Peri-LN backbone explicitly.",
+    "Depth-only d768 presets explicitly use top-4 and expert hidden size 384, matching q12; source presets used a different top-k/granularity and are not copied unchanged."
   ],
   "export_sha256": {
     ".gitignore": "c6a2d83db5265ce51742e5bb1b90b9cd66a19e4008ef3954a9f91c1ec875bc52",
     "README.md": "044126e3ab047bf43780899dfec0c10fc2955df97e3c2b0d821e461f8039c08b",
     "configs/51m-128m.yaml": "d542b4162005e93afcb9ac443d753fba6426675d2bacf42a80cb5fcf0832bfcf",
-    "configs/d768-L12.yaml": "f9176c0db51b859121204eed16a92c895ebc95ea3f04d8d8a07f3a0a26345a33",
-    "configs/d768-L16.yaml": "6612886814aa808853f40456fc734e235d543a9140e65b8668698b8faa771fa3",
-    "configs/d768-L24.yaml": "65c94a1b4f665cfefb3cf0ba73c84eb0531bde85acf023aafd27121c05fa6255",
+    "configs/d768-L12.yaml": "fb1097e7c329a658ab4bbd32ceb6974c7e00d600f1e1fd9eef953c1ee9cca915",
+    "configs/d768-L16.yaml": "1690380b1a87b48907cb73bae0ecdcf770db5ae6f272da66b78a559cebc76e9f",
+    "configs/d768-L24.yaml": "72bae91283919530bc05ea6b5cf943308965d80d7303dd2d960fb28b7e10fbde",
     "configs/q12-96m.yaml": "fb1097e7c329a658ab4bbd32ceb6974c7e00d600f1e1fd9eef953c1ee9cca915",
     "configs/q16-187m.yaml": "1b8b36993471b84c01a91b56bb95b93c22ed1ba103588f170ccb093264090431",
     "moegpt/__init__.py": "0fe3ecbf517190c7f04c2136df88e7e03fc72ee0d53aa5259ceba2170b4a9c17",
@@ -253,7 +254,7 @@
     "prepare_data.py": "450013b5607089796f82d48977b735116cdb9d4b3ebdf8c9ce3a9ff89dadee94",
     "pyproject.toml": "76c65e13e45b04a7b6dbcbad9beb1ce0a9ded9f05f4e11658701d020e69a1779",
     "requirements.txt": "325d5fee56ddaa96f2bd564411ddf5ce17bf57fd15d4dd6ec4707ad86d825ec8",
-    "tests/test_smoke.py": "0af3a2e8524ece9457315b3b13dad304f39f64f3cf15dd64d755b043275a18ef",
+    "tests/test_smoke.py": "795b3cbe13167d5006dfe6603617dbc1163e43f8da1b5b6222283828db4cf195",
     "train.py": "1d346ab77f9010a365513f20a6135018f31b4228df5dafdccc142f5bfee3ae0a",
     "training_math.py": "148e99278b07675f6d15bf70f47e251a87d6e887ac08fe897914a375f1205c4a"
   }

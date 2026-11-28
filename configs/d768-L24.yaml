@@ -26,10 +26,10 @@ mamba2_conv_kernel: 4
 mamba2_chunk_size: 128
 mamba2_n_kv_heads: null
 n_experts: 32
-topk: 2
-moe_expert_hidden: 192
+topk: 4
+moe_expert_hidden: 384
 n_shared_experts: 1
-shared_expert_hidden: 192
+shared_expert_hidden: 384
 moe_dense_layers: 1
 moe_capacity_factor: 4.0
 moe_latent_dim: null

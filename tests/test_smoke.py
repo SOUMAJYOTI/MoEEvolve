@@ -107,6 +107,9 @@ def test_production_configuration_matrix(monkeypatch):
             assert cfg.n_experts==experts and cfg.n_layers%4==0
             assert cfg.attention_type=='mamba2' and cfg.attn_sink and not cfg.attn_bias
             assert cfg.routing_type=='sinkhorn_bal' and cfg.init_scheme=='mup'
+            assert cfg.topk==4 and cfg.n_shared_experts==1
+            assert cfg.moe_expert_hidden==cfg.d_model//2
+            assert cfg.shared_expert_hidden==cfg.d_model//2
             assert batch*cfg.context_window==131072
             assert counts['active']<counts['total'] and steps>0
             assert counts['sparsity']==pytest.approx(1-counts['active']/counts['total'])
