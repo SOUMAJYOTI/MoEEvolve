@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "moeevolve-training"
 version = "0.2.0"
-description = "Standalone Mamba-2 MoE AdamW training"
+description = "Minimal standalone autoresearch-style trainer for sparse Mamba-2 Hybrid MoE language models"
 requires-python = ">=3.10"
 license = {text = "Proprietary"}
 dependencies = ["numpy>=1.24", "PyYAML>=6"]

@@ -1,42 +1,89 @@
-# MoEEvolve: standalone Mamba-2 MoE training
+# MoEEvolve
 
-One invocation trains one model. This checkout contains model code, AdamW, data preparation, a training entry point, and smoke tests. It has no search controller, agent instructions, research reports, or experiment-selection policy.
+Minimal, standalone **`autoresearch`-style PyTorch training repository** for sparse **Mamba-2 Hybrid Mixture-of-Experts (MoE)** language models.
 
-## Fixed training recipe
+The repository is intentionally self-contained—just model definitions (`moegpt/`), architecture presets (`configs/`), FineWeb-Edu data preparation (`prepare_data.py`), a single-file training entry point (`train.py`), and fast CPU smoke tests (`tests/`). There is no embedded search daemon or orchestration framework: **one invocation trains and evaluates one model**, emitting deterministic JSON/JSONL artifacts (`config.json`, `metrics.jsonl`, `DONE.json`) designed for autonomous coding-agent loops, routing/stability experiments, or scaling sweeps.
 
-- Mamba-2 / global gated RoPE attention in a repeating `[M, M, M, A]` pattern.
-- Scalar Peri-LN gains initialized to 0.02 on both residual branches, including dense layer 0. This is attached explicitly to Sinkhorn routing in this export; the plain Sinkhorn strategy in the source repository did not supply this residual class.
-- Biasless attention, virtual attention sinks, query/key RMS normalization, embedding normalization, tied embeddings; dropout 0.
-- Mamba expansion 2, head dimension 64, 8 groups, state size 128, convolution 4, chunk 128. Subtraction-free segment sums.
-- Layer 0 dense; remaining layers have E routed SwiGLU experts, top-4, plus one shared expert. Routed/shared expert hidden size is width/2.
-- Sinkhorn selection: 4 iterations, epsilon 0.5, at both training and evaluation. Combine weights are softmax over the original selected logits. No routing auxiliary loss.
-- AdamW: betas `(0.9, 0.95)`, epsilon `1e-8`, weight decay 0.1 on eligible matrices, global gradient clipping 1.0. Final-logit z-loss weight `1e-4`; logged CE excludes it.
-- muP base width 512; hidden matrices use `base_lr * 512 / width`. Mamba output projections additionally divide by 2, **including at width 512**. Router LR defaults to the supplied base LR; `--router-lr` can vary it explicitly. Biases, gains and embeddings retain the source optimizer grouping.
-- Global batch **32 sequences × 4096 tokens = 131,072 tokens per optimizer step**. `world_size × microbatch × grad_accum = 32`.
-- Warmup–stable–decay schedule: `max(2% of steps, 20)` warmup steps, clipped for tiny tests; linear cooldown over the last 20% of the post-warmup interval. The scheduler starts at zero LR, as in the source trainer.
+---
 
-`--arch` selects width/depth together:
+## Repository Layout
 
-| Architecture | Width | Layers | Heads |
-|---|---:|---:|---:|
-| `51m-128m` | 512 | 8 | 8 |
-| `q12-96m` | 768 | 12 | 12 |
-| `q16-187m` | 1024 | 16 | 16 |
-| `d768-L12` / `d768-L16` / `d768-L24` | 768 | 12 / 16 / 24 | 12 |
+```text
+.
+├── train.py               # Single-file DDP + Expert-Parallel AdamW training & evaluation loop
+├── training_math.py       # EP-aware global gradient-norm reduction and clipping
+├── prepare_data.py        # Streams FineWeb-Edu (sample-10BT) -> disjoint uint16 train.bin & val.bin
+├── configs/               # Width & depth geometry presets (51m-128m, q12-96m, q16-187m, d768-L12/16/24)
+├── moegpt/
+│   ├── layers/attention/  # 3:1 Mamba-2 SSD mixer + Gated RoPE attention (virtual sinks, QK-norm)
+│   ├── layers/moe/        # Sparse MoE block, CUTLASS grouped-GEMM & padded dispatch, analytic param counter
+│   ├── layers/peri_ln.py  # Scalar Peri-LN residual-branch normalization (g0 = 0.02)
+│   ├── models/            # GPTConfig, TransformerBlock, GPTModel, SSM-muP weight initialization
+│   ├── optim/             # AdamW parameter-group builder with muP width & fan-in scaling
+│   └── routing/           # Pluggable @register_routing registry + default Sinkhorn router
+└── tests/
+    └── test_smoke.py      # CPU unit, numerical-stability, param-count, and end-to-end smoke tests
+```
 
-Names are geometry identifiers, not exact parameter counts for this hybrid. `--depth` overrides depth alone; use multiples of four to retain 25% global attention. `--experts` overrides E. `--dry-run` prints exact analytic counts and the token budget without allocating a model; training verifies the count against allocated parameters.
+---
 
-Only **Sinkhorn** is packaged in this first handoff. `--seed` changes model initialization; `--data-seed` separately controls training data order. No evolved routing candidates are included.
+## Architecture & Baseline Recipe
 
-## Install
+Every preset shares a unified hybrid sparse-MoE recipe at a **4,096-token context window**:
 
-Use a CUDA development environment with PyTorch **2.8.0 + CUDA 12.8**, a C++ compiler, `nvcc` and Ninja for GPU runs. Install PyTorch for the machine separately; the requirements file does not replace a preinstalled CUDA stack.
+- **3:1 Mamba-2 Hybrid Backbone (`[M, M, M, A]`):**
+  - Repeating 4-layer cadence (`mamba2_full_attn_every = 4`): three **Mamba-2 State-Space Duality (SSD)** mixer blocks followed by one **Global Gated RoPE Attention** block (25% global attention).
+  - **Mamba-2 SSD (`moegpt/layers/attention/mamba2.py`):** `expand = 2`, `head_dim = 64`, `n_groups = 8`, `d_state = 128`, causal depthwise `conv1d = 4`, `chunk_size = 128`, gated group-RMSNorm, and subtraction-free segment summation (`exp_segment_sum`) to prevent floating-point decay cancellation.
+  - **Global Gated RoPE Attention (`moegpt/layers/attention/rope.py`):** post-SDPA elementwise sigmoid output gate, rotary position embeddings, QK-RMSNorm, biasless projections (`attn_bias = False`), and learnable per-head Softmax-1 virtual attention-sink logits (`attn_sink = True`).
+- **Residual Stream & Normalization:**
+  - Pre-RMSNorm on every sublayer plus **Scalar Peri-LN** (`moegpt/layers/peri_ln.py`) normalizing each mixer and FFN/MoE branch output with learnable scalar gains initialized to `0.02` across all blocks (including dense layer 0).
+  - Learnable embedding RMSNorm (`embed_norm = True`), tied input/output token embeddings (`vocab_size = 50,304`, GPT-2 tokenizer padded to a multiple of 64), and `dropout = 0.0`.
+- **Sparse MoE Feed-Forward & Pluggable Routing:**
+  - Layer `0` is a dense SwiGLU FFN (`hidden = int(4 * d_model / 3)`); layers `1 .. L-1` use **`E` routed SwiGLU experts (`top-4`) + `1` shared SwiGLU expert**, with both routed and shared expert hidden widths set to `d_model / 2`.
+  - GPU runs dispatch tokens through CUTLASS `grouped_gemm` (`moe_expert_path = "gmm"`).
+  - **Default router (`sinkhorn_bal`, `moegpt/routing/sinkhorn.py`):** 4 entropic Sinkhorn iterations (`eps = 0.5`) at both training and evaluation, softmax combine weights over the selected raw logits, and zero auxiliary loss. *(Note: Sinkhorn normalizes over each local microbatch, so changing per-GPU microbatch size changes Sinkhorn's balancing domain even at fixed global batch.)*
+  - **Extending routing / residual paths (`moegpt/routing/base.py`):** Register new routers via `@register_routing(name)` subclassing `RouterStrategy` (`select`, optional `update(tok_per_expert)` called once per optimizer step with global counts, optional `extra_loss()`, and optional nested `Residual` class).
+- **Optimizer, SSM-$\mu$P Scaling, & WSD Schedule:**
+  - **AdamW:** `betas = (0.9, 0.95)`, `eps = 1e-8`, `weight_decay = 0.1` on 2D weight matrices (`0.0` on embeddings, norms, biases, 1D gains, attention sinks, and Mamba-2 `{A_log, D, dt_bias, conv1d}`), global pre-step gradient clipping at `1.0` (computed across replicated + EP-sharded parameters).
+  - **SSM-$\mu$P (`mup_base_width = 512`):** hidden 2D matrices use peak LR `lr * (512 / d_model)`; Mamba-2 `out_proj` (`fan_in = 2 * d_model`) additionally divides by `2` (`lr * (512 / d_model) / 2`, including at `d_model = 512`); output logits scale by `512 / d_model`; router weights use `--router-lr` (defaulting to unscaled `lr`).
+  - **Objective vs. Reported Metric:** training objective includes final-logit z-loss (`1e-4`) plus any router `extra_loss()`, while logged `train_ce` and `val_ce` report **pure token-level cross-entropy** separately from `logit_z` and `aux`.
+  - **Warmup–Stable–Decay (WSD):** linear warmup from `0` over `max(2% of steps, 20)` steps, constant peak LR across the first 80% of post-warmup steps, and linear cooldown to `0` over the final 20%. Because the schedule spans `--steps` / `--tpp`, a short horizon is a complete WSD cycle rather than a prefix of a longer run.
+- **Invariant Global Batch:**
+  - **`32 sequences × 4,096 tokens = 131,072 tokens per optimizer step`**, with `world_size × microbatch_sequences × grad_accum = 32` enforced on every run.
+
+---
+
+## Geometry Presets
+
+`--arch` selects width and default depth (all presets use `head_dim = 64`, `top-4`, `1` shared expert, and `expert_hidden = d_model / 2`):
+
+| `--arch` | `d_model` | Default Layers (`[M,M,M,A]`) | Heads | Expert Hidden | Role |
+|---|---:|---:|---:|---:|---|
+| `51m-128m` | 512 | 8 (`6M + 2A`) | 8 | 256 | Base-width (`d0 = 512`) calibration scale |
+| `q12-96m` | 768 | 12 (`9M + 3A`) | 12 | 384 | Primary fast iteration / autoresearch rung |
+| `q16-187m` | 1024 | 16 (`12M + 4A`) | 16 | 512 | Wider / deeper confirmation rung |
+| `d768-L12` / `d768-L16` / `d768-L24` | 768 | 12 / 16 / 24 | 12 | 384 | Fixed-width depth scaling ladder (`25%` global attention) |
+
+- Preset names are historical geometry identifiers rather than exact hybrid parameter counts.
+- Override depth independently with `--depth <L>` (multiples of `4` preserve the `3:1` hybrid) and routed expert count with `--experts <E>` (`E >= 4`).
+- Inspect exact analytic parameter counts, sparsity, and token budgets without allocating GPU memory via `--dry-run`:
+  ```bash
+  python train.py --arch q12-96m --experts 128 --tpp 5 --output unused --dry-run
+  ```
+  At startup, `train.py` asserts exact equality between the analytic parameter counter and instantiated model parameters (including across Expert-Parallel shards).
+
+---
+
+## Installation
+
+Requires Python `>= 3.10` and a CUDA environment (tested with **PyTorch 2.8 + CUDA 12.8**, C++ compiler, `nvcc`, and `ninja`):
 
 ```bash
 python -m pip install -r requirements.txt
+python -m pip install datasets tiktoken   # needed once for prepare_data.py
 ```
 
-Production uses the grouped-GEMM expert path. Build its CUDA extension in the same environment (the build requires the CUDA toolkit):
+Build the CUTLASS `grouped_gemm` extension for GPU MoE dispatch (production runs fail fast if `grouped_gemm` is absent rather than silently falling back to slow padded dispatch; CPU `--smoke` tests use the reference `padded` path):
 
 ```bash
 git clone --recursive https://github.com/tgale96/grouped_gemm /tmp/grouped_gemm
@@ -45,74 +92,68 @@ GROUPED_GEMM_CUTLASS=1 MAX_JOBS=8 python -m pip install --no-build-isolation .
 cd -
 ```
 
-Record that dependency's Git commit and your CUDA/PyTorch versions for the campaign. Production training fails if the grouped-GEMM extension is missing, rather than silently changing expert dispatch. CPU tests use the padded reference path. The trainer fixes Mamba to the PyTorch SSD implementation; `--compile` enables its compilation and per-block compilation. The optional fused `mamba_ssm` path is not enabled.
+---
 
-## Prepare data once
+## Usage
+
+### 1. Run CPU Smoke & Numerical Tests
+
+```bash
+python -m pytest tests -q
+```
+
+Covers forward/backward across depths (`4, 8`) and expert counts (`8 .. 1024`) on tiny synthetic configs, `ScalarPeriLN` invariants, analytic parameter-count parity, $\mu$P per-group learning rates, extreme-decay `exp_segment_sum` numerics, WSD schedule math, and end-to-end CPU training/evaluation/checkpoint round trips.
+
+### 2. Prepare Tokenized FineWeb-Edu Shards
 
 ```bash
 python prepare_data.py --out data/fineweb \
   --train-tokens 3e9 --val-tokens 5e6
 ```
 
-This streams public FineWeb-Edu (`sample-10BT`) and creates GPT-2-tokenized `uint16` `train.bin` and `val.bin` files from disjoint portions of the stream. The vocabulary is padded to 50,304. Preparation overwrites the selected output files: use a new directory. Keep the **same files and lengths** across compared runs. Training records both SHA256 hashes. Dataset length affects the sampler permutation; increasing it midway changes the experiment. The trainer cycles the training stream if the requested horizon exceeds it; the chosen horizon and dataset size are recorded.
+Streams public `HuggingFaceFW/fineweb-edu` (`sample-10BT`) into disjoint GPT-2-tokenized `uint16` `train.bin` and `val.bin` memmaps. `train.py` records the byte sizes and SHA-256 hashes of both files in `config.json`—keep `train.bin` and `val.bin` fixed across runs you compare.
 
-## Run an LR trial
+### 3. Single-GPU Training
+
+Run a 40-step GPU preflight first to verify compilation, memory fit, and step time on a new geometry:
 
 ```bash
 python train.py --arch q12-96m --experts 32 --lr 0.0018 \
-  --tpp 5 --grad-accum 8 --compile \
-  --data data/fineweb --output outputs/q12-E32-lr0018-s42
+  --steps 40 --eval-interval 10 --grad-accum 8 --compile \
+  --data data/fineweb --output outputs/preflight-q12-e32
 ```
 
-Set `--steps N` instead of `--tpp` to use an exact horizon. The horizon defines the entire learning-rate schedule: a completed short run is not equivalent to a prefix of a longer scheduled run. At a fixed geometry, hold horizon, data, initialization seeds, microbatch, optimizer settings and hardware fixed while comparing LRs. Use repeated initialization seeds to check close results. Do not compare losses from different widths/depths or training budgets as if they were LR trials of the same model.
+Train to a tokens-per-active-parameter budget (`--tpp`, e.g. `5` TPP) or an explicit step count (`--steps`):
 
 ```bash
-python train.py --arch d768-L24 --depth 24 --experts 128 --lr 0.0009 \
-  --steps 6000 --grad-accum 16 --compile \
-  --data data/fineweb --output outputs/d768-L24-E128-lr0009-s42
+python train.py --arch q12-96m --experts 128 --lr 0.0018 \
+  --tpp 5 --grad-accum 8 --compile \
+  --data data/fineweb --output outputs/q12-e128-tpp5-s42
 ```
 
-**Sinkhorn sees each local microbatch, not the whole accumulated optimizer batch.** Changing accumulation or GPU count can change its assignments even at the same global batch. Fix microbatch and GPU configuration within every LR comparison. Record these settings when moving to a larger E or depth. The trainer prints and saves them.
+### 4. Multi-GPU DDP & Expert Parallelism (`--expert-parallel`)
 
-## Multiple GPUs
+Without `--expert-parallel`, `torchrun` runs standard DDP. With `--expert-parallel`, routed experts are sharded evenly across ranks (`E` must be divisible by `WORLD_SIZE`), expert gradients bypass DDP all-reduce, and global gradient clipping combines replicated and sharded norms:
 
 ```bash
 torchrun --standalone --nproc_per_node=2 train.py \
   --arch d768-L24 --experts 512 --expert-parallel \
   --lr 0.0018 --steps 6000 --grad-accum 16 --compile \
-  --val-sequences-per-rank 64 \
-  --data data/fineweb --output outputs/d768-L24-E512-ep2
+  --activation-checkpointing --val-sequences-per-rank 64 \
+  --data data/fineweb --output outputs/d768-L24-e512-ep2
 ```
 
-Without `--expert-parallel`, DDP replicates the full model. With it, routed experts are sharded, E must divide by world size, expert gradients are excluded from DDP reduction, and clipping uses the global replicated-plus-sharded gradient norm. Every rank participates in evaluation. These commands describe valid batch geometry; they are not GPU memory-fit guarantees.
+> **Validation subset note:** `--val-sequences-per-rank` is per rank (and must be a multiple of the per-GPU microbatch `32 // (world_size * grad_accum)`). Use `128` on 1 GPU, `64` on 2 GPUs, or `32` on 4 GPUs to evaluate a constant `128` global held-out sequences (`524,288` tokens).
 
-Validation uses a fixed sampler order, independent of training step and model seed. Its size is specified **per rank**: use 128 on one rank, 64 on two, or 32 on four to keep 128 global sequences. Also keep evaluation microbatch fixed because Sinkhorn is batch-dependent. `val_ce` is token-average held-out cross-entropy; auxiliary and z-loss values are separate. No statistical error bar is inferred from a single training seed.
+---
 
-## Outputs and tracking
+## Outputs & Autoresearch Loop Interface
 
-A new output directory is required for each invocation:
+Each run requires a fresh `--output` directory and writes:
 
-- `config.json`: resolved model, parameter counts, optimizer peak group rates, seeds, data hashes, batch geometry and runtime version.
-- `metrics.jsonl`: every optimizer step, training CE, separate auxiliary/z-loss, pre-clip gradient norm, actual group LRs used, step time; held-out CE at each evaluation and the final step.
-- `DONE.json`: written only after successful final evaluation (and checkpoint writes if requested).
-- `--save-final`: final model/optimizer checkpoint per rank. With expert parallelism these are **shards**, and all rank files are needed. This trainer does not implement checkpoint resumption.
+- **`config.json`** — resolved `GPTConfig`, exact total/active parameter breakdown, peak per-group learning rates, batch/accumulation geometry, RNG seeds (`--seed`, `--data-seed`), `train.bin`/`val.bin` SHA-256 hashes, GPU model, and PyTorch version.
+- **`metrics.jsonl`** — one JSON object per optimizer step (`step`, `tokens`, `train_ce`, `train_logit_z`, `train_aux`, `grad_norm`, `group_lrs_used`, `step_seconds`, `elapsed_seconds`), augmented at every `--eval-interval` and final step with held-out `val_ce`, `val_logit_z`, and `val_aux`.
+- **`DONE.json`** — written only after final validation (and checkpoint save, if `--save-final` is set) succeeds: `{"steps": ..., "final_val_ce": ..., "elapsed_seconds": ...}`.
+- **`final-rank{r}.pt`** *(when `--save-final` is passed)* — final model and optimizer state (per-rank expert shards when `--expert-parallel` is enabled).
 
-Optional W&B: add `--wandb-project YOUR_PROJECT`; use your own account credentials and `WANDB_MODE=offline` if desired. No source-project credentials or W&B run history are included.
-
-## Smoke tests before a campaign
-
-```bash
-python -m pytest tests -q
-```
-
-Tests cover forward/backward with depths 4/8 and expert counts through 1024 on tiny models, scalar residuals, parameter-count parity, base/wider-width optimizer rates, extreme segment-sum numerics, and two complete eight-step training/evaluation/checkpoint round trips. These use synthetic data and cannot establish language-model quality or CUDA performance.
-
-Before launching a long GPU trial, run its actual geometry for 40 steps with a fresh output directory and inspect exit status, finite loss/gradient, validation, parameter groups and time/memory. Example:
-
-```bash
-python train.py --arch q12-96m --experts 32 --lr 0.0018 \
-  --steps 40 --eval-interval 10 --grad-accum 8 --compile \
-  --data data/fineweb --output outputs/gpu-preflight
-```
-
-The standalone entry point adapts training, evaluation and logging around the source model and optimizer. It is not a byte-for-byte copy of the larger source trainer. `SOURCE_MANIFEST.json` records the runtime extraction; source comments/docstrings describing research history were removed, and no source Git ancestry was imported.
+Optional Weights & Biases logging can be enabled with `--wandb-project <PROJECT>` (honoring standard `WANDB_*` environment variables, including `WANDB_MODE=offline`).
