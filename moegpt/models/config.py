@@ -41,6 +41,7 @@ class GPTConfig:
     shared_expert_hidden: Optional[int] = None
     moe_dense_layers: int = 0
     moe_capacity_factor: float = 4.0
+    latent_moe: bool = False
     moe_latent_dim: Optional[int] = None
     moe_expert_path: str = 'gmm'
     moe_block_rows: int = 64
@@ -130,6 +131,12 @@ class GPTConfig:
             raise ValueError('null_bias_rate must be non-negative')
         if self.null_experts > 0 and self.routing_type != 'null_experts' and ('.' not in str(self.routing_type)):
             raise ValueError("null_experts > 0 requires routing_type='null_experts' or an evolved candidate '<lineage>.c<nnn>'")
+        if self.latent_moe:
+            if self.d_model < 2 or self.d_model % 2:
+                raise ValueError(f'latent_moe requires even d_model >= 2, got {self.d_model}')
+            if self.moe_latent_dim is None:
+                self.moe_latent_dim = self.d_model // 2
+                self.moe_expert_hidden = self.moe_expert_hidden * 2 if self.moe_expert_hidden is not None else self.d_model
         if self.moe_latent_dim is not None and (not 0 < self.moe_latent_dim <= self.d_model):
             raise ValueError(f'moe_latent_dim must be in (0, d_model={self.d_model}], got {self.moe_latent_dim}')
         if self.mamba2_full_attn_type not in ('gated', 'nemotron_h'):

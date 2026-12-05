@@ -32,6 +32,7 @@ n_shared_experts: 1
 shared_expert_hidden: 512
 moe_dense_layers: 1
 moe_capacity_factor: 4.0
+latent_moe: false
 moe_latent_dim: null
 moe_expert_path: gmm
 moe_block_rows: 64

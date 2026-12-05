@@ -44,6 +44,8 @@ def arguments():
     p.add_argument('--eval-interval', type=int, default=100)
     p.add_argument('--val-sequences-per-rank', type=int, default=128)
     p.add_argument('--compile', action='store_true', help='Compile per-block forwards before DDP.')
+    p.add_argument('--latent-moe', action=argparse.BooleanOptionalAction, default=None,
+                   help='Run routed experts in a d_model/2 latent space with 2x routed hidden width (Marin LatentMoE).')
     p.add_argument('--activation-checkpointing', action='store_true')
     p.add_argument('--expert-parallel', action='store_true')
     p.add_argument('--save-final', action='store_true', help='One checkpoint per rank (expert shards when EP is enabled).')
@@ -57,12 +59,16 @@ def arguments():
 def resolve(a):
     d = yaml.safe_load((Path(__file__).parent/'configs'/f'{a.arch}.yaml').read_text())
     d.update(n_experts=a.experts, use_checkpoint=a.activation_checkpointing, vocab_size=50304, context_window=4096)
+    if a.latent_moe is not None:
+        d['latent_moe'] = a.latent_moe
     if a.depth is not None:
         d['n_layers'] = a.depth
     if a.smoke:
         d.update(d_model=64,n_heads=1,moe_expert_hidden=32,shared_expert_hidden=32,
                  mup_base_width=64,vocab_size=256,context_window=16,mamba2_n_groups=1,
                  mamba2_state_size=8,mamba2_chunk_size=16,moe_expert_path='padded')
+        if d.get('moe_latent_dim') is not None:
+            d['moe_latent_dim'] = 32
         d['n_layers'] = a.depth if a.depth is not None else 4
     if a.experts < 4 or d['n_layers'] < 4 or d['n_layers'] % 4:
         raise ValueError('Use E>=4 and depth a multiple of 4 to preserve the 3:1 hybrid.')
@@ -139,7 +145,7 @@ def run(a):
     os.environ['MOEEVOLVE_GMM_STRICT']='1'
     os.environ['MOEGPT_MAMBA_KERNELS']='0'
     os.environ['MOEGPT_COMPILE_MAMBA2']='1' if a.compile else '0'
-    manifest={'model':asdict(cfg),'parameter_counts':counts,'optimizer':'adamw',
+    manifest={'arch':a.arch,'model':asdict(cfg),'parameter_counts':counts,'optimizer':'adamw',
               'lr':a.lr,'router_lr':a.router_lr if a.router_lr is not None else a.lr,
               'weight_decay':.1,'betas':[.9,.95],'eps':1e-8,'grad_clip':1.,
               'schedule':'wsd','warmup_fraction':.02,'warmup_floor':20,'cooldown_fraction':.2,

@@ -113,3 +113,37 @@ def test_production_configuration_matrix(monkeypatch):
             assert batch*cfg.context_window==131072
             assert counts['active']<counts['total'] and steps>0
             assert counts['sparsity']==pytest.approx(1-counts['active']/counts['total'])
+
+
+@pytest.mark.parametrize('arch',['51m-128m','q12-96m','q16-187m'])
+def test_latent_moe_iso_routed_params_and_smoke(tmp_path,monkeypatch,arch):
+    monkeypatch.setattr(sys,'argv',['train.py','--arch',arch,'--experts','32','--output','unused','--dry-run'])
+    base_cfg,base_counts,_,_=train.resolve(train.arguments())
+    monkeypatch.setattr(sys,'argv',['train.py','--arch',arch,'--experts','32','--latent-moe','--output','unused','--dry-run'])
+    lat_cfg,lat_counts,_,_=train.resolve(train.arguments())
+    assert lat_cfg.latent_moe is True
+    assert lat_cfg.moe_latent_dim==base_cfg.d_model//2
+    assert lat_cfg.moe_expert_hidden==base_cfg.moe_expert_hidden*2
+    assert lat_cfg.shared_expert_hidden==base_cfg.shared_expert_hidden
+    assert lat_counts['breakdown']['routed_experts']==base_counts['breakdown']['routed_experts']
+    assert lat_counts['breakdown']['active_experts']==base_counts['breakdown']['active_experts']
+    n_moe=base_cfg.n_layers-base_cfg.moe_dense_layers
+    assert lat_counts['breakdown']['latent_proj']==n_moe*(2*base_cfg.d_model*lat_cfg.moe_latent_dim+lat_cfg.moe_latent_dim)
+    if arch=='q12-96m':
+        data=tmp_path/'data';data.mkdir()
+        rng=np.random.default_rng(7)
+        for name in ['train','val']:rng.integers(0,256,size=5000,dtype=np.uint16).tofile(data/f'{name}.bin')
+        out=tmp_path/'run_latent'
+        env={k:v for k,v in os.environ.items() if not k.startswith(('MOE','PERFGPT','WANDB'))}
+        result=subprocess.run([sys.executable,str(ROOT/'train.py'),'--smoke','--device','cpu','--latent-moe',
+            '--arch',arch,'--experts','8','--steps','4','--grad-accum','2','--eval-interval','2',
+            '--val-sequences-per-rank','4','--data',str(data),'--output',str(out),'--save-final'],
+            env=env,cwd=ROOT,capture_output=True,text=True,timeout=120)
+        assert result.returncode==0,result.stdout+result.stderr
+        cfg=json.loads((out/'config.json').read_text())
+        assert cfg['model']['latent_moe'] is True
+        assert cfg['model']['moe_latent_dim']==32 and cfg['model']['moe_expert_hidden']==64
+        ckpt=torch.load(out/'final-rank0.pt',map_location='cpu',weights_only=False)
+        reloaded=GPTConfig(**ckpt['config']['model'])
+        assert reloaded.moe_latent_dim==32 and reloaded.moe_expert_hidden==64
+        m=GPTModel(reloaded);m.load_state_dict(ckpt['model'])
