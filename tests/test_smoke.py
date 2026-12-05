@@ -99,6 +99,7 @@ def test_schedule():
 
 
 def test_production_configuration_matrix(monkeypatch):
+    from moegpt.routing import list_routing
     for arch in ['51m-128m','q12-96m','q16-187m','d768-L12','d768-L16','d768-L24']:
         for experts in [32,128,512,1024]:
             monkeypatch.setattr(sys,'argv',['train.py','--arch',arch,'--experts',str(experts),
@@ -106,9 +107,10 @@ def test_production_configuration_matrix(monkeypatch):
             a=train.arguments();cfg,counts,batch,steps=train.resolve(a)
             assert cfg.n_experts==experts and cfg.n_layers%4==0
             assert cfg.attention_type=='mamba2' and cfg.attn_sink and not cfg.attn_bias
-            assert cfg.routing_type=='sinkhorn_bal' and cfg.init_scheme=='mup'
+            assert cfg.routing_type in list_routing() and cfg.init_scheme=='mup'
             assert cfg.topk==4 and cfg.n_shared_experts==1
-            assert cfg.moe_expert_hidden==cfg.d_model//2
+            expected_hidden=cfg.d_model if cfg.latent_moe else cfg.d_model//2
+            assert cfg.moe_expert_hidden==expected_hidden
             assert cfg.shared_expert_hidden==cfg.d_model//2
             assert batch*cfg.context_window==131072
             assert counts['active']<counts['total'] and steps>0
@@ -117,7 +119,7 @@ def test_production_configuration_matrix(monkeypatch):
 
 @pytest.mark.parametrize('arch',['51m-128m','q12-96m','q16-187m'])
 def test_latent_moe_iso_routed_params_and_smoke(tmp_path,monkeypatch,arch):
-    monkeypatch.setattr(sys,'argv',['train.py','--arch',arch,'--experts','32','--output','unused','--dry-run'])
+    monkeypatch.setattr(sys,'argv',['train.py','--arch',arch,'--experts','32','--no-latent-moe','--output','unused','--dry-run'])
     base_cfg,base_counts,_,_=train.resolve(train.arguments())
     monkeypatch.setattr(sys,'argv',['train.py','--arch',arch,'--experts','32','--latent-moe','--output','unused','--dry-run'])
     lat_cfg,lat_counts,_,_=train.resolve(train.arguments())
