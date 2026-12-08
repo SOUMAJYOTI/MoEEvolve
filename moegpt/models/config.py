@@ -1,6 +1,35 @@
 from __future__ import annotations
 from dataclasses import dataclass
+import re
 from typing import Optional
+
+
+def normalize_mamba2_hybrid_pattern(pattern: Optional[str]) -> Optional[str]:
+    if pattern is None:
+        return None
+    if not isinstance(pattern, str):
+        raise ValueError(f'mamba2_hybrid_pattern must be a str or None, got {type(pattern).__name__}')
+    clean = re.sub(r'[\s\-_/,]+', '', pattern).upper()
+    if not clean or any((ch not in ('M', 'A') for ch in clean)):
+        raise ValueError(f"mamba2_hybrid_pattern must be a non-empty string of 'M' (Mamba-2) and 'A' (global attention), got {pattern!r}")
+    return clean
+
+
+def resolve_mamba2_hybrid_flags(n_layers: int, every: Optional[int]=4, pattern: Optional[str]=None) -> tuple[bool, ...]:
+    if n_layers < 1:
+        raise ValueError(f'n_layers must be >= 1, got {n_layers}')
+    if pattern is not None:
+        clean = normalize_mamba2_hybrid_pattern(pattern)
+        assert clean is not None
+        if len(clean) > n_layers or n_layers % len(clean) != 0:
+            raise ValueError(f'mamba2_hybrid_pattern {pattern!r} (length {len(clean)}) must divide n_layers={n_layers} evenly')
+        expanded = clean * (n_layers // len(clean))
+        return tuple((ch == 'A' for ch in expanded))
+    if every is None:
+        return (False,) * n_layers
+    if every <= 1:
+        return (True,) * n_layers
+    return tuple(((i + 1) % every == 0 for i in range(n_layers)))
 
 @dataclass
 class GPTConfig:
@@ -25,6 +54,7 @@ class GPTConfig:
     kda_conv_kernel: int = 4
     kda_chunk_size: int = 64
     mamba2_full_attn_every: Optional[int] = 4
+    mamba2_hybrid_pattern: Optional[str] = None
     mamba2_full_attn_type: str = 'gated'
     mamba2_expand: int = 2
     mamba2_head_dim: int = 64
@@ -143,6 +173,9 @@ class GPTConfig:
             raise ValueError(f"mamba2_full_attn_type must be 'gated' or 'nemotron_h', got {self.mamba2_full_attn_type!r}")
         if self.mamba2_full_attn_every is not None and self.mamba2_full_attn_every < 1:
             raise ValueError('mamba2_full_attn_every must be >= 1 or None')
+        if self.mamba2_hybrid_pattern is not None:
+            self.mamba2_hybrid_pattern = normalize_mamba2_hybrid_pattern(self.mamba2_hybrid_pattern)
+            resolve_mamba2_hybrid_flags(self.n_layers, self.mamba2_full_attn_every, self.mamba2_hybrid_pattern)
         if self.mamba2_expand < 1 or self.mamba2_head_dim < 1 or self.mamba2_n_groups < 1:
             raise ValueError('mamba2_expand, mamba2_head_dim, and mamba2_n_groups must be >= 1')
         if self.mamba2_state_size < 1 or self.mamba2_conv_kernel < 1 or self.mamba2_chunk_size < 1:

@@ -1,7 +1,7 @@
 from __future__ import annotations
 from .gated import GatedAttention
 from .kda import KimiDeltaAttention
-from .mamba2 import NemotronHAttention, NemotronHMamba2Mixer, NemotronHRMSNormGated, is_mamba2_full_attn_layer
+from .mamba2 import NemotronHAttention, NemotronHMamba2Mixer, NemotronHRMSNormGated, is_config_mamba2_full_attn_layer, is_mamba2_full_attn_layer
 from .mla import MultiLatentAttention
 from .rope import GatedRopeAttention, apply_rope, build_rope_cache
 from .softmax import CausalSelfAttention, SoftmaxAttention
@@ -17,8 +17,7 @@ def build_attention(config, layer_id=None):
             return KimiDeltaAttention(config)
         return GatedRopeAttention(config) if use_rope else GatedAttention(config)
     if attn_type in ('mamba2', 'nemotron_h'):
-        every = config.get('mamba2_full_attn_every', 4)
-        if not is_mamba2_full_attn_layer(layer_id, every):
+        if not is_config_mamba2_full_attn_layer(config, layer_id):
             return NemotronHMamba2Mixer(config)
         full_kind = config.get('mamba2_full_attn_type', 'gated')
         if full_kind == 'nemotron_h':

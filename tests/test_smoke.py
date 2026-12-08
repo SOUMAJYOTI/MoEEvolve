@@ -149,3 +149,48 @@ def test_latent_moe_iso_routed_params_and_smoke(tmp_path,monkeypatch,arch):
         reloaded=GPTConfig(**ckpt['config']['model'])
         assert reloaded.moe_latent_dim==32 and reloaded.moe_expert_hidden==64
         m=GPTModel(reloaded);m.load_state_dict(ckpt['model'])
+
+
+@pytest.mark.parametrize('pattern,expected_attn', [
+    (None, [3, 7, 11]),
+    ('MMMA', [3, 7, 11]),
+    ('AMMM', [0, 4, 8]),
+    ('MMAM-MMMM-AMMA', [2, 8, 11]),
+    ('M', []),
+    ('A', list(range(12))),
+])
+def test_hybrid_block_schedule_and_smoke(tmp_path, monkeypatch, pattern, expected_attn):
+    argv = ['train.py', '--arch', 'q12-96m', '--experts', '32', '--output', 'unused', '--dry-run']
+    if pattern is not None:
+        argv += ['--hybrid-pattern', pattern]
+    monkeypatch.setattr(sys, 'argv', argv)
+    cfg, counts, _, _ = train.resolve(train.arguments())
+    # Verify lightweight toy width instantiates exact block classes and matches analytic param_count
+    tcfg = toy(depth=12, experts=8, width=64)
+    tcfg.mamba2_hybrid_pattern = cfg.mamba2_hybrid_pattern
+    m = GPTModel(tcfg)
+    got_attn = [i for i, b in enumerate(m.blocks) if type(b.attn).__name__ == 'GatedRopeAttention']
+    assert got_attn == expected_attn
+    assert sum(p.numel() for p in m.parameters()) == from_config(tcfg)['total'] + 2 * 12
+    if len(expected_attn) == 3:
+        monkeypatch.setattr(sys, 'argv', ['train.py', '--arch', 'q12-96m', '--experts', '32', '--output', 'unused', '--dry-run'])
+        _, ref_counts, _, _ = train.resolve(train.arguments())
+        assert counts['total'] == ref_counts['total'] and counts['active'] == ref_counts['active']
+    if pattern == 'MMAM-MMMM-AMMA':
+        data = tmp_path / 'data'; data.mkdir()
+        rng = np.random.default_rng(11)
+        for name in ['train', 'val']:
+            rng.integers(0, 256, size=5000, dtype=np.uint16).tofile(data / f'{name}.bin')
+        out = tmp_path / 'run_hybrid'
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('MOE', 'PERFGPT', 'WANDB'))}
+        res = subprocess.run([
+            sys.executable, str(ROOT / 'train.py'), '--smoke', '--device', 'cpu',
+            '--arch', 'q12-96m', '--hybrid-pattern', pattern, '--experts', '8', '--steps', '4',
+            '--grad-accum', '2', '--eval-interval', '2', '--val-sequences-per-rank', '4',
+            '--data', str(data), '--output', str(out), '--save-final',
+        ], env=env, cwd=ROOT, capture_output=True, text=True, timeout=120)
+        assert res.returncode == 0, res.stdout + res.stderr
+        manifest = json.loads((out / 'config.json').read_text())
+        assert manifest['hybrid_schedule'] == 'MMAM'
+        ckpt = torch.load(out / 'final-rank0.pt', map_location='cpu', weights_only=False)
+        m2 = GPTModel(GPTConfig(**ckpt['config']['model'])); m2.load_state_dict(ckpt['model'])

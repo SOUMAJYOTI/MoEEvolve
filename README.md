@@ -31,8 +31,9 @@ The repository is intentionally self-contained—just model definitions (`moegpt
 
 Every preset shares a unified hybrid sparse-MoE recipe at a **4,096-token context window**:
 
-- **3:1 Mamba-2 Hybrid Backbone (`[M, M, M, A]`):**
-  - Repeating 4-layer cadence (`mamba2_full_attn_every = 4`): three **Mamba-2 State-Space Duality (SSD)** mixer blocks followed by one **Global Gated RoPE Attention** block (25% global attention).
+- **3:1 Mamba-2 Hybrid Backbone (`[M, M, M, A]` by default; configurable per-block `M`/`A` schedule):**
+  - Default repeating 4-layer cadence (`mamba2_full_attn_every = 4`): three **Mamba-2 State-Space Duality (SSD)** mixer blocks followed by one **Global Gated RoPE Attention** block (25% global attention).
+  - **Custom Hybrid Block Schedules (`--hybrid-pattern` / `mamba2_hybrid_pattern` / `RouterStrategy.hybrid_layer_kind`):** override which blocks get Mamba-2 (`M`) vs. Full Global Attention (`A`) using either a repeating motif dividing `n_layers` (e.g. `"AMMM"`, `"MMAM"`) or an explicit length-`n_layers` string (e.g. `"MMAM-MMMM-AMMA"` at `L=12`), or programmatically via `@classmethod def hybrid_layer_kind(cls, layer_id, n_layers) -> str` on a registered `RouterStrategy`. Permuting where the `n_layers // 4` (`25%`) global-attention blocks sit preserves exact parameter, FLOP, and KV-cache parity.
   - **Mamba-2 SSD (`moegpt/layers/attention/mamba2.py`):** `expand = 2`, `head_dim = 64`, `n_groups = 8`, `d_state = 128`, causal depthwise `conv1d = 4`, `chunk_size = 128`, gated group-RMSNorm, and subtraction-free segment summation (`exp_segment_sum`) to prevent floating-point decay cancellation.
   - **Global Gated RoPE Attention (`moegpt/layers/attention/rope.py`):** post-SDPA elementwise sigmoid output gate, rotary position embeddings, QK-RMSNorm, biasless projections (`attn_bias = False`), and learnable per-head Softmax-1 virtual attention-sink logits (`attn_sink = True`).
 - **Residual Stream & Normalization:**

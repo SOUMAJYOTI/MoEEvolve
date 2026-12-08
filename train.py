@@ -46,6 +46,7 @@ def arguments():
     p.add_argument('--compile', action='store_true', help='Compile per-block forwards before DDP.')
     p.add_argument('--latent-moe', action=argparse.BooleanOptionalAction, default=None,
                    help='Run routed experts in a d_model/2 latent space with 2x routed hidden width (Marin LatentMoE).')
+    p.add_argument('--hybrid-pattern', help="Explicit 'M'/'A' block schedule (e.g. 'AMMM' or 'MMAMMMMMAMMA') overriding mamba2_full_attn_every.")
     p.add_argument('--activation-checkpointing', action='store_true')
     p.add_argument('--expert-parallel', action='store_true')
     p.add_argument('--save-final', action='store_true', help='One checkpoint per rank (expert shards when EP is enabled).')
@@ -61,6 +62,8 @@ def resolve(a):
     d.update(n_experts=a.experts, use_checkpoint=a.activation_checkpointing, vocab_size=50304, context_window=4096)
     if a.latent_moe is not None:
         d['latent_moe'] = a.latent_moe
+    if a.hybrid_pattern is not None:
+        d['mamba2_hybrid_pattern'] = a.hybrid_pattern
     if a.depth is not None:
         d['n_layers'] = a.depth
     if a.smoke:
@@ -70,6 +73,12 @@ def resolve(a):
         if d.get('moe_latent_dim') is not None:
             d['moe_latent_dim'] = 32
         d['n_layers'] = a.depth if a.depth is not None else 4
+        if d.get('mamba2_hybrid_pattern') is not None:
+            from moegpt.models.config import normalize_mamba2_hybrid_pattern
+            clean_pat = normalize_mamba2_hybrid_pattern(d['mamba2_hybrid_pattern'])
+            if clean_pat and (len(clean_pat) > d['n_layers'] or d['n_layers'] % len(clean_pat) != 0):
+                tiled = (clean_pat * ((d['n_layers'] // len(clean_pat)) + 1))[:d['n_layers']]
+                d['mamba2_hybrid_pattern'] = tiled
     if a.experts < 4 or d['n_layers'] < 4 or d['n_layers'] % 4:
         raise ValueError('Use E>=4 and depth a multiple of 4 to preserve the 3:1 hybrid.')
     if a.lr <= 0 or (a.router_lr is not None and a.router_lr <= 0):
@@ -145,7 +154,9 @@ def run(a):
     os.environ['MOEEVOLVE_GMM_STRICT']='1'
     os.environ['MOEGPT_MAMBA_KERNELS']='0'
     os.environ['MOEGPT_COMPILE_MAMBA2']='1' if a.compile else '0'
-    manifest={'arch':a.arch,'model':asdict(cfg),'parameter_counts':counts,'optimizer':'adamw',
+    from moegpt.routing.base import resolve_hybrid_full_attn_flags
+    hybrid_sched=''.join('A' if f else 'M' for f in resolve_hybrid_full_attn_flags(cfg)) if cfg.attention_type in ('mamba2','nemotron_h') else None
+    manifest={'arch':a.arch,'hybrid_schedule':hybrid_sched,'model':asdict(cfg),'parameter_counts':counts,'optimizer':'adamw',
               'lr':a.lr,'router_lr':a.router_lr if a.router_lr is not None else a.lr,
               'weight_decay':.1,'betas':[.9,.95],'eps':1e-8,'grad_clip':1.,
               'schedule':'wsd','warmup_fraction':.02,'warmup_floor':20,'cooldown_fraction':.2,

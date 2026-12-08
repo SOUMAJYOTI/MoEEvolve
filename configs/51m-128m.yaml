@@ -17,6 +17,7 @@ kda_full_attn_every: 4
 kda_conv_kernel: 4
 kda_chunk_size: 64
 mamba2_full_attn_every: 4
+mamba2_hybrid_pattern: null
 mamba2_full_attn_type: gated
 mamba2_expand: 2
 mamba2_head_dim: 64

@@ -24,12 +24,32 @@ def resolve_mamba2_geometry(d_model: int, expand: int=2, head_dim: int=64, n_gro
     n_groups_eff = math.gcd(num_heads, int(n_groups))
     return (intermediate_size, num_heads, head_dim_eff, n_groups_eff)
 
-def is_mamba2_full_attn_layer(layer_id: Optional[int], every: Optional[int]=4) -> bool:
-    if layer_id is None or every is None:
+def is_mamba2_full_attn_layer(layer_id: Optional[int], every: Optional[int]=4, *, pattern: Optional[str]=None, n_layers: Optional[int]=None) -> bool:
+    if layer_id is None:
+        return False
+    if pattern is not None:
+        from ...models.config import normalize_mamba2_hybrid_pattern, resolve_mamba2_hybrid_flags
+        clean = normalize_mamba2_hybrid_pattern(pattern)
+        assert clean is not None
+        total = n_layers if n_layers is not None else max(len(clean), layer_id + 1)
+        if n_layers is None and total % len(clean) != 0:
+            total = (total // len(clean) + 1) * len(clean)
+        return resolve_mamba2_hybrid_flags(total, every=every, pattern=clean)[layer_id]
+    if every is None:
         return False
     if every <= 1:
         return True
     return (layer_id + 1) % every == 0
+
+
+def is_config_mamba2_full_attn_layer(config, layer_id: Optional[int]) -> bool:
+    if layer_id is None:
+        return False
+    from ...routing.base import resolve_hybrid_full_attn_flags
+    flags = resolve_hybrid_full_attn_flags(config)
+    if 0 <= layer_id < len(flags):
+        return flags[layer_id]
+    return is_mamba2_full_attn_layer(layer_id, config.get('mamba2_full_attn_every', 4), pattern=config.get('mamba2_hybrid_pattern', None))
 
 class NemotronHRMSNormGated(nn.Module):
 
